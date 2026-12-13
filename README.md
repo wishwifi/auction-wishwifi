@@ -1,0 +1,100 @@
+# 경매온 (auction.wishwifi.com)
+
+법원경매·온비드 공매 물건을 한곳에서 보는 **정적 웹앱**입니다.
+애드센스 수익 + 체류시간 보상형 열람 게이트 + 공공데이터 수집 파이프라인이 한 저장소에 들어 있습니다.
+
+- 라이브(예정): https://auction.wishwifi.com
+- 애드센스: `ca-pub-8530756154544319` (wishwifi.com 승인 계정의 서브도메인)
+- 프레임워크 없음: HTML + CSS + Vanilla JS (빌드 단계 0)
+
+---
+
+## 무엇이 들어 있나
+
+### 1) SEO 공개 영역 (열람 제한 없음)
+| 페이지 | 내용 |
+|---|---|
+| `index.html` | 오늘의 현황, 매각기일 미니 캘린더, 임박 물건, 많이 보는 물건, 신건, 지역·법원 요약 |
+| `calendar.html` | 월간 매각기일 캘린더 + 날짜별 물건, 최저가 하락 규칙 표 |
+| `courts.html` | 법원별 진행 건수·평균 최저가율·유찰 비중·다음 기일 |
+| `regions.html` | 시·도별/시·군·구별 현황, 최저가율 비교 |
+| `guide.html` | 경매 절차 6단계, 준비서류·비용 표, 입찰 당일, 낙찰 후, 공매 비교, FAQ(JSON-LD) |
+| `glossary.html` | 권리분석 용어 26개(말소기준권리·대항력·인수주의·유치권·법정지상권 등) + 검색 |
+| `calculators.html` | 입찰가·총투자원가 / 배당 / 대출 수익률(Cap Rate·DSCR) 3종 |
+
+### 2) 열람 게이트 (체류시간 보상)
+| 사용자 | 하루 열람 |
+|---|---|
+| 비로그인 | **3건** |
+| 카카오 로그인 | **기본 6건** |
+| + 체류 60초 / 180초 / 300초 | 각 **+3건** |
+| **하루 최대** | **15건 (하드 캡)** |
+
+- 게이지: 상단 얇은 진행바 + 하단 고정 바 (`12건 남음`, `15/15 최대치 달성` 표시)
+- 같은 물건을 다시 열면 차감되지 않음(하루 단위 중복 방지)
+- 체류시간은 **화면이 보이는 동안만** 누적되며, 탭을 옮겨도 이어집니다
+- Supabase 연결 시 서버가 시간을 재고(위조 방지) 15건 상한을 DB에서 다시 막습니다
+- 미연결 시: 로컬 데모 모드(브라우저 저장) + 상단 `데모` 칩
+
+### 3) 데이터 파이프라인
+| 스크립트 | 역할 |
+|---|---|
+| `scripts/collect_onbid.py` | 공공데이터포털 온비드 부동산 물건목록 API → `data/auctions.json` 병합 |
+| `scripts/collect_courtauction.py` | 법원경매정보 저부하(2.5초+) 수집 / 직접 만든 목록 가져오기, 이름 비식별화 |
+| `scripts/build_web_data.py` | JSON → `assets/auctions-data.js` (오프라인·file:// 대비) |
+| `scripts/make_sample_data.py` | 샘플 26건 생성(최저가율·보증금 자동 계산) |
+| `.github/workflows/update-auctions.yml` | 매일 05:30 KST 자동 수집·커밋 |
+
+샘플 데이터는 **법원경매 20건 + 온비드 6건**, 15개 시·도, 6개 용도(아파트·오피스텔·근상가·근린주택·다세대·대지).
+화면 상단에 "예시 데이터" 배너가 뜨고, 실제 수집이 시작되면 자동으로 사라집니다.
+
+### 4) 수익화·배포 자산
+`ads.txt`, `robots.txt`, `sitemap.xml`, `privacy.html`, `manifest.webmanifest`, `sw.js`, PWA 아이콘, `_headers`(보안 헤더·캐시).
+
+---
+
+## 빠르게 실행
+
+```bash
+python3 -m http.server 8099            # http://localhost:8099
+python3 test/run_all.py                # 정적 검증 + 로직 테스트
+python3 scripts/make_sample_data.py    # 샘플 재생성
+python3 scripts/build_web_data.py      # JS 사본 재생성
+```
+
+## 설정
+
+`config.js` 한 파일에서 애드센스 슬롯, Supabase URL/Key, 게이트 수치를 바꿉니다.
+
+```js
+gate: {
+  guestDailyViews: 3,
+  memberDailyViews: 6,
+  maxDailyViews: 15,        // ← 15 초과 불가(서버 schema.sql 도 동일)
+  milestones: [60, 180, 300],
+  rewardPerMilestone: 3
+}
+```
+
+자세한 절차는 **[SETUP.md](SETUP.md)** 를 보세요(Supabase·카카오·공공데이터·Netlify·TWA).
+
+## 테스트
+
+`python3 test/run_all.py` → **119개 검사 통과** (경고 1: Google 이 쓰는 `adsbygoogle` 클래스는 CSS에 없음).
+
+1. 정적 서버 기동 + 11개 페이지 HTTP 200
+2. HTML 구조(태그 균형·중복 id·필수 메타·내부 링크/스크립트 경로)
+3. JS 문법 — 실제 JS 엔진(quickjs)으로 컴파일
+4. core.js 로직 — 금액 포맷·필터·통계·캘린더·입찰가/배당/대출 계산기·게이트 상한
+5. gate.js — 비로그인 3건 / 로그인 6건 / 60·180·300초 각 +3 / **15건 하드 캡**(16번째 거부)
+6. 페이지 초기화 시뮬레이션 — DOM 흉내로 각 페이지를 실제로 부팅해 없는 id 참조·런타임 예외·빈 렌더 확인
+7. 반응형 구조(뷰포트 메타·표 스크롤 래퍼·980/720/420 브레이크포인트)
+8. SQL 문법(pglast) · 데이터 정합성 · sitemap/robots/manifest/ads.txt
+
+> 실제 브라우저 렌더링(픽셀) 검증은 이 작업 환경에 렌더링 엔진이 없어 하지 못했습니다.
+> 배포 후 390px 폭에서 한 번 눈으로 확인하는 것을 권합니다.
+
+## 라이선스·면책
+
+사이트의 물건 정보·권리분석·계산 결과는 참고 정보이며 투자 권유나 법률 자문이 아닙니다.
+입찰 전 법원경매정보·온비드 원문과 등기부등본 등을 직접 확인하세요.

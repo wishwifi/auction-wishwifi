@@ -1,0 +1,925 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+test/run_all.py — auction.wishwifi.com 로컬 검증
+====================================================================
+1) 정적 서버 기동 후 모든 페이지 HTTP 200 확인
+2) HTML 구조 검사 (태그 균형, 중복 id, 메타태그)
+3) 내부 링크·스크립트·이미지 경로 존재 확인
+4) JS 문법 검사 (실제 JS 엔진 quickjs 로 컴파일)
+5) core.js 로직 테스트 (포맷·필터·통계·캘린더·계산기·게이트 15건 상한)
+6) gate.js 데모 모드 동작 테스트 (비로그인 3건, 로그인 6건, 체류 보상 15건)
+7) 데이터 정합성 / sitemap·robots·manifest·ads.txt
+
+실행: python3 test/run_all.py
+종료 코드: 0 = 모두 통과
+"""
+from __future__ import annotations
+
+import http.server
+import json
+import os
+import re
+import socketserver
+import sys
+import threading
+import urllib.parse
+import urllib.request
+from html.parser import HTMLParser
+
+ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+sys.path.insert(0, os.path.join(ROOT, "scripts"))
+
+import quickjs  # noqa: E402
+
+PASS, FAIL, WARN = [], [], []
+
+
+def ok(name, detail=""):
+    PASS.append((name, detail))
+
+
+def bad(name, detail=""):
+    FAIL.append((name, detail))
+
+
+def warn(name, detail=""):
+    WARN.append((name, detail))
+
+
+# ---------------------------------------------------------------- 서버
+PORT = 8123
+
+
+class Handler(http.server.SimpleHTTPRequestHandler):
+    def __init__(self, *a, **kw):
+        super().__init__(*a, directory=ROOT, **kw)
+
+    def log_message(self, *a):
+        pass
+
+
+def serve():
+    socketserver.TCPServer.allow_reuse_address = True
+    httpd = socketserver.TCPServer(("127.0.0.1", PORT), Handler)
+    t = threading.Thread(target=httpd.serve_forever, daemon=True)
+    t.start()
+    return httpd
+
+
+def get(path):
+    url = f"http://127.0.0.1:{PORT}/{path.lstrip('/')}"
+    with urllib.request.urlopen(url, timeout=10) as r:
+        return r.status, r.headers.get("Content-Type", ""), r.read().decode("utf-8", "replace")
+
+
+# ---------------------------------------------------------------- HTML 검사
+VOID = {"area", "base", "br", "col", "embed", "hr", "img", "input", "link", "meta",
+        "param", "source", "track", "wbr"}
+
+
+class Checker(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.stack = []
+        self.errors = []
+        self.ids = {}
+        self.dup = []
+        self.links = []
+        self.scripts = []
+        self.imgs = []
+        self.metas = {}
+        self.title = ""
+        self._in_title = False
+
+    def handle_starttag(self, tag, attrs):
+        a = dict(attrs)
+        if "id" in a:
+            if a["id"] in self.ids:
+                self.dup.append(a["id"])
+            self.ids[a["id"]] = True
+        if tag == "a" and "href" in a:
+            self.links.append(a["href"])
+        if tag == "script" and "src" in a:
+            self.scripts.append(a["src"])
+        if tag == "link" and "href" in a:
+            self.links.append(a["href"])
+        if tag == "img" and "src" in a:
+            self.imgs.append(a["src"])
+        if tag == "meta" and "name" in a:
+            self.metas[a["name"]] = a.get("content", "")
+        if tag == "title":
+            self._in_title = True
+        if tag not in VOID:
+            self.stack.append(tag)
+
+    def handle_endtag(self, tag):
+        if tag == "title":
+            self._in_title = False
+        if tag in VOID:
+            return
+        if not self.stack:
+            self.errors.append(f"닫는 태그 </{tag}> 가 짝 없음")
+            return
+        if self.stack[-1] == tag:
+            self.stack.pop()
+        else:
+            # 상위에 있으면 그 위까지 닫힘 처리(관용)
+            if tag in self.stack:
+                while self.stack and self.stack[-1] != tag:
+                    self.errors.append(f"<{self.stack[-1]}> 가 닫히지 않음(</{tag}> 전)")
+                    self.stack.pop()
+                self.stack.pop()
+            else:
+                self.errors.append(f"짝 없는 닫는 태그 </{tag}>")
+
+    def handle_data(self, data):
+        if self._in_title:
+            self.title += data
+
+
+PAGES = ["index.html", "search.html", "item.html", "calendar.html", "courts.html",
+         "regions.html", "guide.html", "glossary.html", "calculators.html",
+         "privacy.html", "404.html"]
+
+# ---------------------------------------------------------------- JS 하네스
+FAKE_DOM = r"""
+var __store = {};
+var __listeners = {};
+var __els = {};
+function __mkEl(id) {
+  return { id: id, innerHTML: '', style: {}, hidden: false, textContent: '',
+    setAttribute: function (k, v) { this['attr_' + k] = String(v); },
+    getAttribute: function (k) { return this['attr_' + k]; },
+    hasAttribute: function (k) { return this['attr_' + k] !== undefined; },
+    addEventListener: function () {}, removeEventListener: function () {},
+    classList: { toggle: function () {}, add: function () {}, remove: function () {} },
+    querySelector: function () { return null; }, querySelectorAll: function () { return []; },
+    appendChild: function () {}, children: [], files: [] };
+}
+globalThis.window = globalThis;
+globalThis.self = globalThis;
+globalThis.localStorage = {
+  getItem: function (k) { return Object.prototype.hasOwnProperty.call(__store, k) ? __store[k] : null; },
+  setItem: function (k, v) { __store[k] = String(v); },
+  removeItem: function (k) { delete __store[k]; }
+};
+globalThis.document = {
+  readyState: 'complete',
+  visibilityState: 'visible',
+  hidden: false,
+  body: { getAttribute: function () { return 'home'; } },
+  getElementById: function (id) { if (!__els[id]) __els[id] = __mkEl(id); return __els[id]; },
+  querySelectorAll: function () { return []; },
+  querySelector: function () { return null; },
+  addEventListener: function (t, fn) { (__listeners[t] = __listeners[t] || []).push(fn); },
+  dispatchEvent: function (ev) { var l = __listeners[ev.type] || []; for (var i = 0; i < l.length; i++) l[i](ev); return true; }
+};
+globalThis.addEventListener = function () {};
+globalThis.removeEventListener = function () {};
+globalThis.CustomEvent = function (type, opts) { this.type = type; this.detail = opts && opts.detail; };
+globalThis.setInterval = function () { return 0; };
+globalThis.clearInterval = function () {};
+globalThis.navigator = { serviceWorker: { register: function () { return { catch: function () {} }; } } };
+globalThis.fetch = function () { return Promise.reject(new Error('no network')); };
+globalThis.__click = function (attr) {
+  var el = { hasAttribute: function (a) { return a === attr; }, getAttribute: function () { return ''; }, parentNode: null };
+  var ev = { type: 'click', target: el, preventDefault: function () {} };
+  var l = __listeners['click'] || [];
+  for (var i = 0; i < l.length; i++) l[i](ev);
+};
+globalThis.__store = __store;
+"""
+
+
+def read(rel):
+    with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+        return f.read()
+
+
+def run_js(source, timeout=20):
+    ctx = quickjs.Context()
+    ctx.set_memory_limit(256 * 1024 * 1024)
+    ctx.set_time_limit(timeout)
+    return ctx.eval(source)
+
+
+def check_js_syntax():
+    files = []
+    for base, _, names in os.walk(os.path.join(ROOT, "assets")):
+        for n in names:
+            if n.endswith(".js"):
+                files.append(os.path.relpath(os.path.join(base, n), ROOT))
+    files += ["config.js", "sw.js"]
+    for rel in sorted(files):
+        src = read(rel)
+        js = "(function(){\n" + src + "\n});"
+        try:
+            run_js("new Function(" + json.dumps(js) + ");")
+            ok("JS 문법 " + rel)
+        except Exception as e:  # noqa: BLE001
+            bad("JS 문법 " + rel, str(e)[:300])
+
+
+def check_core_logic():
+    core = read("assets/core.js")
+    harness = FAKE_DOM + r"""
+;(function(){
+  var mod = { exports: {} };
+  (function (module) {
+    var root = {};
+    (function (root, factory) {
+      module.exports = factory();
+    })(root, function () { return null; });
+  })(mod);
+})();
+"""
+    # UMD: module 이 있으면 module.exports 로 내보낸다 → 간단히 module 래퍼로 로드
+    src = "var module = { exports: {} };\n" + core + "\nvar C = module.exports;\n"
+    tests = r"""
+var __results = {};
+function t(name, cond, extra) { __results[name] = cond ? 'ok' : ('FAIL ' + (extra === undefined ? '' : extra)); }
+
+t('fmtWon 14.2억', C.fmtWon(1420000000) === '14억 2,000만원', C.fmtWon(1420000000));
+t('fmtWon 9.94억', C.fmtWon(994000000) === '9억 9,400만원', C.fmtWon(994000000));
+t('fmtWon 5180만', C.fmtWon(51800000) === '5,180만원', C.fmtWon(51800000));
+t('fmtWon 1억', C.fmtWon(100000000) === '1억원', C.fmtWon(100000000));
+t('fmtPct', C.fmtPct(69.94) === '69.9%', C.fmtPct(69.94));
+t('fmtDate 요일', C.fmtDate('2026-12-18') === '2026.12.18(금)', C.fmtDate('2026-12-18'));
+t('dday', C.dday('2026-12-18', '2026-12-14') === 'D-4', C.dday('2026-12-18', '2026-12-14'));
+
+var q = C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15, milestones:[60,180,300], rewardPerMilestone:3}, {member:false, used:0, claimed:[]});
+t('게스트 3건', q.limit === 3 && q.remaining === 3, JSON.stringify(q));
+var q2 = C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15, milestones:[60,180,300], rewardPerMilestone:3}, {member:true, used:0, claimed:[]});
+t('로그인 6건', q2.limit === 6, q2.limit);
+var q3 = C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15, milestones:[60,180,300], rewardPerMilestone:3}, {member:true, used:0, claimed:[60,180,300]});
+t('체류 보상 15건', q3.limit === 15 && q3.cap === 15 && q3.capReached === true, JSON.stringify(q3));
+var q4 = C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15, milestones:[60,180,300], rewardPerMilestone:3}, {member:true, used:0, claimed:[60,180,300,600,900]});
+t('상한 초과 불가', q4.limit === 15, q4.limit);
+var q5 = C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15, milestones:[60,180,300], rewardPerMilestone:3}, {member:true, used:15, claimed:[60,180,300]});
+t('15건 소진', q5.remaining === 0 && q5.maxReached === true, JSON.stringify(q5));
+var q6 = C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15}, {member:false, used:3, claimed:[]});
+t('게스트 소진', q6.remaining === 0, q6.remaining);
+
+var bid = C.calcBid({appraisal:500000000, targetRate:70, accepted:0, repair:0, eviction:0, marketPrice:600000000});
+t('입찰가', bid.bid === 350000000, bid.bid);
+t('취득세 4.6%', bid.transferTax === 16100000, bid.transferTax);
+t('총투자원가', bid.total === 367325000, bid.total);
+t('마진율', bid.marginRate === 38.8, bid.marginRate);
+var maxb = C.calcMaxBid({marketPrice:600000000, targetMarginRate:15});
+t('최대입찰가', maxb === 485940000, maxb);
+
+var dist = C.calcDist({salePrice:700000000, cost:5000000, claims:[{name:'은행', amount:650000000, rank:1},{name:'임차인', amount:300000000, rank:2}]});
+t('배당 1순위', dist.rows[0].paid === 650000000, dist.rows[0].paid);
+t('배당 2순위', dist.rows[1].paid === 45000000, dist.rows[1].paid);
+t('배당 부족액', dist.rows[1].short === 255000000, dist.rows[1].short);
+t('충족률', dist.coverage === 73.2, dist.coverage);
+
+var loan = C.calcLoan({investment:700000000, loan:420000000, rate:4.6, monthlyRent:2500000, vacancyRate:5, monthlyOpex:250000, repayment:'interest'});
+t('월 이자', loan.debtService === 1610000, Math.round(loan.debtService));
+t('월 현금흐름', Math.round(loan.cashflow) === 515000, Math.round(loan.cashflow));
+t('자기자본수익률', loan.cashOnCash === 2.2, loan.cashOnCash);
+t('Cap Rate', loan.capRate === 3.6, loan.capRate);
+t('DSCR', loan.dscr === 1.32, loan.dscr);
+
+var rows = [
+ {id:'a', kind:'court', court:'서울중앙지방법원', caseNo:'2025타경12345', address:'서울 서초구 반포동', region:{sido:'서울',sigungu:'서초구',dong:'반포동'}, usage:'아파트', area:{land:50,building:84.9}, appraisal:1420000000, minPrice:994000000, minRate:70, failedCount:1, status:'유찰', auctionDate:'2026-12-18', auctionTime:'10:00', courtRoom:'1', deposit:99400000, owner:'김○○', creditor:'은행', rights:{baseRight:'근저당', malsoDate:'2022-09-05', summary:'요약', accepted:[], tenants:[], registry:[], points:[]}, market:{comps:[],note:''}, rent:{monthly:0,vacancy:0}, tags:[], views:3},
+ {id:'b', kind:'onbid', court:'온비드', caseNo:'2026-1204-01', address:'부산 해운대구 우동', region:{sido:'부산',sigungu:'해운대구',dong:'우동'}, usage:'오피스텔', area:{land:10,building:40}, appraisal:300000000, minPrice:147000000, minRate:49, failedCount:2, status:'유찰', auctionDate:'2026-12-15', auctionTime:'16:00', courtRoom:'-', deposit:14700000, owner:'이○○', creditor:'세무서', rights:{baseRight:'근저당', malsoDate:'2021-01-01', summary:'요약', accepted:[], tenants:[], registry:[], points:[]}, market:{comps:[],note:''}, rent:{monthly:0,vacancy:0}, tags:[], views:1}
+];
+t('필터 건수', C.filterItems(rows, {sido:'서울'}).length === 1);
+t('필터 검색', C.filterItems(rows, {q:'12345'}).length === 1);
+t('필터 용도', C.filterItems(rows, {usage:'오피스텔'}).length === 1);
+t('필터 최저가율', C.filterItems(rows, {maxRate:50}).length === 1);
+t('정렬', C.sortItems(rows, 'date')[0].id === 'b', C.sortItems(rows,'date')[0].id);
+
+var s = C.stats(rows, '2026-12-14');
+t('통계 total', s.total === 2);
+t('통계 7일', s.week === 2, s.week);
+t('통계 평균율', s.avgRate === 59.5, s.avgRate);
+t('통계 시도', s.bySido.length === 2, s.bySido.length);
+
+var cal = C.calendar(rows, 2026, 12);
+t('캘린더 주수', cal.weeks.length === 5, cal.weeks.length);
+t('캘린더 12/15', cal.counts['2026-12-15'] === 1, cal.counts['2026-12-15']);
+var cal2 = C.calendar(rows, 2026, 1);
+t('1월 1일 목요일', cal2.weeks[0][4].iso === '2026-01-01', cal2.weeks[0][4].iso);
+
+var html = C.renderItemCard(rows[0]);
+t('카드 렌더', html.indexOf('item-card') >= 0 && html.indexOf('9억 9,400만원') >= 0);
+t('카드 링크', html.indexOf('item.html?id=a') >= 0, html.slice(0, 160));
+
+var stay = C.renderStayBar({member:true, remaining:12, limit:12, cap:15, used:0, base:6, nextMilestone:180, milestones:[], claimed:[60]}, 120, {rewardPerMilestone:3});
+t('게이지 렌더', stay.indexOf('12건 남음') >= 0 && stay.indexOf('+3건') >= 0);
+var stayMax = C.renderStayBar({member:true, remaining:0, limit:15, cap:15, used:15, base:6, nextMilestone:null, milestones:[], claimed:[60,180,300]}, 400, {rewardPerMilestone:3});
+t('15/15 표시', stayMax.indexOf('15/15 최대치 달성') >= 0, stayMax);
+
+var lock = C.renderGateLock(C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15}, {member:false, used:3, claimed:[]}));
+t('잠금 화면', lock.indexOf('gate-lock') >= 0 && lock.indexOf('카카오로 로그인') >= 0, lock.slice(0, 200));
+
+var detail = C.renderDetail(rows[0], {allowed:true, today:'2026-12-14', quota:C.computeQuota({maxDailyViews:15}, {})});
+t('상세 렌더', detail.head.indexOf('권리분석') < 0 && detail.gated.indexOf('말소기준권리') >= 0);
+var detailLocked = C.renderDetail(rows[0], {allowed:false, today:'2026-12-14', quota:C.computeQuota({}, {used:3})});
+t('상세 잠금', detailLocked.gated.indexOf('gate-lock') >= 0);
+"""
+    try:
+        out = run_js(src + tests + "\nJSON.stringify(__results)")
+    except Exception as e:  # noqa: BLE001
+        bad("core 로직 실행", str(e)[:500])
+        return
+    res = json.loads(out) if isinstance(out, (str, bytes)) else dict(out)
+    for k, v in res.items():
+        if v == "ok":
+            ok("로직: " + k)
+        else:
+            bad("로직: " + k, str(v))
+
+
+GATE_CONFIG = r"""
+window.AUCTION_CONFIG = {
+  siteName: '경매온', siteUrl: 'https://auction.wishwifi.com',
+  adsense: {}, supabase: { url: '', anonKey: '' },
+  gate: { guestDailyViews: 3, memberDailyViews: 6, maxDailyViews: 15, milestones: [60,180,300], rewardPerMilestone: 3, countOnlyWhenVisible: true, demoAutoMember: true },
+  data: { url: 'data/auctions.json' }
+};
+"""
+
+
+def gate_ctx(seed):
+    """데모 저장소를 seed 로 채운 새 컨텍스트에서 gate.js 를 부팅."""
+    ctx = quickjs.Context()
+    ctx.set_time_limit(20)
+    pre = FAKE_DOM + "\nlocalStorage.setItem('auction.gate.demo.v1', %s);\n" % json.dumps(json.dumps(seed))
+    ctx.eval(pre + GATE_CONFIG + read("assets/core.js") + "\n" + read("assets/gate.js"))
+    return ctx
+
+
+def pump(ctx, limit=200):
+    for _ in range(limit):
+        if not ctx.execute_pending_job():
+            break
+
+
+def check_gate():
+    from datetime import datetime, timedelta, timezone
+    today = datetime.now(timezone(timedelta(hours=9))).strftime("%Y-%m-%d")
+
+    scenarios = [
+        ("비로그인", {"day": today, "member": False, "nickname": "", "used": [], "claimed": []}, 3, 15),
+        ("로그인 기본", {"day": today, "member": True, "nickname": "데모", "used": [], "claimed": []}, 6, 15),
+        ("60초 달성", {"day": today, "member": True, "nickname": "데모", "used": [], "claimed": [60]}, 9, 15),
+        ("180초 달성", {"day": today, "member": True, "nickname": "데모", "used": [], "claimed": [60, 180]}, 12, 15),
+        ("300초 달성", {"day": today, "member": True, "nickname": "데모", "used": [], "claimed": [60, 180, 300]}, 15, 15),
+        ("이상한 값 방어", {"day": today, "member": True, "nickname": "데모", "used": [], "claimed": [60, 180, 300, 600, 900]}, 15, 15),
+    ]
+    for name, seed, limit, cap in scenarios:
+        try:
+            ctx = gate_ctx(seed)
+            raw = ctx.eval("JSON.stringify(AuctionGate.quota())")
+            q = json.loads(raw)
+            if q["limit"] != limit or q["cap"] != cap:
+                bad(f"gate {name}", f"한도 {q['limit']} (기대 {limit}), 상한 {q['cap']}")
+            else:
+                ok(f"gate {name} → {limit}건 (상한 {cap})")
+        except Exception as e:  # noqa: BLE001
+            bad(f"gate {name}", str(e)[:300])
+
+    # --- 비로그인 열람 흐름: 3건 허용, 재열람 무차감, 4번째 거부
+    try:
+        ctx = gate_ctx({"day": today, "member": False, "nickname": "", "used": [], "claimed": []})
+        ctx.eval("""
+        globalThis.__R = null;
+        (function () {
+          var seq = ['item-1', 'item-2', 'item-3', 'item-1', 'item-4'];
+          var out = [];
+          var i = 0;
+          function step() {
+            if (i >= seq.length) { globalThis.__R = JSON.stringify({ allowed: out, q: AuctionGate.quota() }); return; }
+            var id = seq[i];
+            AuctionGate.view(id).then(function (r) {
+              out.push({ id: id, allowed: r.allowed, counted: r.counted });
+              i += 1;
+              step();
+            });
+          }
+          step();
+        })();
+        """)
+        pump(ctx)
+        res = json.loads(ctx.eval("globalThis.__R"))
+        allowed = [x["allowed"] for x in res["allowed"]]
+        counted = [x["counted"] for x in res["allowed"]]
+        if allowed != [True, True, True, True, False]:
+            bad("비로그인 열람 흐름", str(res["allowed"]))
+        elif counted != [True, True, True, False, False]:
+            bad("중복 열람 무차감", str(counted))
+        elif res["q"]["remaining"] != 0:
+            bad("비로그인 잔여", str(res["q"]))
+        else:
+            ok("비로그인 3건 허용 · 재열람 무차감 · 4번째 거부")
+    except Exception as e:  # noqa: BLE001
+        bad("비로그인 열람 흐름", str(e)[:300])
+
+    # --- 로그인 + 최대치: 15건 허용, 16번째 거부 (하드 캡)
+    try:
+        ctx = gate_ctx({"day": today, "member": True, "nickname": "데모", "used": [], "claimed": [60, 180, 300]})
+        ctx.eval("""
+        globalThis.__R2 = null;
+        (function () {
+          var out = [];
+          var i = 1;
+          function step() {
+            if (i > 17) { globalThis.__R2 = JSON.stringify({ allowed: out, q: AuctionGate.quota() }); return; }
+            AuctionGate.view('item-' + i).then(function (r) {
+              out.push(r.allowed);
+              i += 1;
+              step();
+            });
+          }
+          step();
+        })();
+        """)
+        pump(ctx, 400)
+        res = json.loads(ctx.eval("globalThis.__R2"))
+        allowed = res["allowed"]
+        if len(allowed) != 17:
+            bad("15건 상한 흐름", f"{len(allowed)}회 결과")
+        elif allowed.count(True) != 15 or allowed[15] is not False or allowed[16] is not False:
+            bad("15건 상한 흐름", str(allowed))
+        elif res["q"]["remaining"] != 0 or res["q"]["limit"] != 15:
+            bad("15건 상한 잔여", str(res["q"]))
+        else:
+            ok("로그인 최대 15건 · 16·17번째 거부 (하드 캡)")
+    except Exception as e:  # noqa: BLE001
+        bad("15건 상한 흐름", str(e)[:300])
+
+
+def check_page_init():
+    """각 페이지를 실제 DOM 흉내로 부팅해 (1) 없는 id 참조, (2) 런타임 예외를 찾는다."""
+    with open(os.path.join(ROOT, "data", "auctions.json"), encoding="utf-8") as f:
+        data_json = f.read()
+    app = read("assets/app.js")
+    core = read("assets/core.js")
+
+    shim = r"""
+var __missing = [];
+var __errors = [];
+var __ids = {};
+var __els = {};
+function __mkEl(id) {
+  var el = { id: id, innerHTML: '', value: (__DEFAULTS[id] !== undefined ? __DEFAULTS[id] : ''), hidden: false, textContent: '', children: [],
+    style: {}, dataset: {},
+    setAttribute: function (k, v) { this['attr_' + k] = String(v); },
+    getAttribute: function (k) { return this['attr_' + k]; },
+    hasAttribute: function (k) { return this['attr_' + k] !== undefined; },
+    addEventListener: function () {}, removeEventListener: function () {},
+    classList: { toggle: function () {}, add: function () {}, remove: function () {} },
+    querySelector: function () { return __mkEl('row'); },
+    querySelectorAll: function () { return []; },
+    appendChild: function (c) { this.children.push(c); },
+    remove: function () {},
+    setAttributeNS: function () {} };
+  return el;
+}
+globalThis.window = globalThis;
+globalThis.self = globalThis;
+globalThis.localStorage = { getItem: function () { return null; }, setItem: function () {}, removeItem: function () {} };
+globalThis.document = {
+  readyState: 'complete', visibilityState: 'visible', hidden: false,
+  body: { getAttribute: function () { return PAGE; } },
+  getElementById: function (id) {
+    if (!__ids[id]) { __missing.push(id); return null; }
+    if (!__els[id]) __els[id] = __mkEl(id);
+    return __els[id];
+  },
+  querySelectorAll: function () { return []; },
+  querySelector: function () { return null; },
+  createElement: function (t) { var e = __mkEl(t); return e; },
+  addEventListener: function () {},
+  dispatchEvent: function () { return true; }
+};
+globalThis.addEventListener = function () {};
+globalThis.CustomEvent = function (t, o) { this.type = t; this.detail = o && o.detail; };
+globalThis.setInterval = function () { return 0; };
+globalThis.clearInterval = function () {};
+globalThis.URLSearchParams = function (q) {
+  this._q = q || '';
+  this.set = function () {}; this.delete = function () {};
+  this.toString = function () { return ''; };
+};
+globalThis.location = { search: SEARCH, pathname: '/', href: 'http://localhost/' };
+globalThis.history = { replaceState: function () {} };
+globalThis.navigator = { serviceWorker: { register: function () {} } };
+globalThis.console = { error: function () { __errors.push(Array.prototype.slice.call(arguments).join(' ')); },
+                       warn: function () {}, log: function () {} };
+// 동기 thenable: quickjs 마이크로태스크 펌프 없이도 앱 초기화를 그대로 실행한다.
+function __T(v, err) {
+  return {
+    then: function (cb) {
+      if (err) return __T(null, err);
+      try { var r = cb(v); return (r && typeof r.then === 'function') ? r : __T(r); }
+      catch (e) { return __T(null, e); }
+    },
+    catch: function (cb) {
+      if (!err) return this;
+      try { var r = cb(err); return (r && typeof r.then === 'function') ? r : __T(r); }
+      catch (e) { return __T(null, e); }
+    }
+  };
+}
+globalThis.fetch = function () {
+  return __T({ ok: true, json: function () { return __T(__DATA); } });
+};
+globalThis.__DATA = DATA;
+"""
+
+    scenarios = [
+        ("index.html", "home", "?"),
+        ("search.html", "search", "?sido=%EC%84%9C%EC%9A%B8"),
+        ("item.html", "item", "?id=2025%ED%83%80%EA%B2%BD12345"),
+        ("calendar.html", "calendar", "?date=2026-12-18"),
+        ("courts.html", "courts", "?"),
+        ("regions.html", "regions", "?"),
+        ("calculators.html", "calculators", "?appraisal=142000&minPrice=99400&market=179000"),
+        ("glossary.html", "glossary", "?"),
+    ]
+    for page, name, search in scenarios:
+        html = read(page)
+        ids = sorted(set(re.findall(r'id="([^"]+)"', html)))
+        # HTML 에 적힌 input 기본값을 흉내 낸다(계산기가 실제 값으로 도는지 확인)
+        defaults = {}
+        for tag in re.findall(r"<input[^>]*>", html):
+            mid = re.search(r'id="([^"]+)"', tag)
+            mval = re.search(r'value="([^"]*)"', tag)
+            if mid:
+                defaults[mid.group(1)] = mval.group(1) if mval else ""
+        for tag in re.findall(r"<select[^>]*>", html):
+            mid = re.search(r'id="([^"]+)"', tag)
+            if mid:
+                defaults[mid.group(1)] = ""
+        js_a = (
+            "var PAGE = " + json.dumps(name) + ";"
+            + "var SEARCH = " + json.dumps(search) + ";"
+            + "var DATA = " + data_json + ";"
+            + "var __DEFAULTS = " + json.dumps(defaults) + ";" + shim
+            + "var __IDLIST = " + json.dumps(ids) + ";"
+            + "for (var i2 = 0; i2 < __IDLIST.length; i2++) __ids[__IDLIST[i2]] = true;"
+        )
+        js_b = read("config.js") + core
+        js_c = app
+
+        try:
+            ctx = quickjs.Context()
+            ctx.set_time_limit(20)
+            ctx.eval(js_a)
+            ctx.eval(js_b)
+            ctx.eval(js_c)
+            pump(ctx)
+            missing = ctx.eval("JSON.stringify(__missing)")
+            errors = ctx.eval("JSON.stringify(__errors)")
+            miss = json.loads(missing)
+            errs = json.loads(errors)
+            expect = {
+                "index.html": ["home-stats", "home-upcoming", "home-popular", "home-new", "home-regions", "home-courts", "home-calendar"],
+                "search.html": ["result-list", "result-count"],
+                "item.html": ["item-head", "item-facts", "item-summary", "item-gated"],
+                "calendar.html": ["cal-grid", "cal-day-list", "cal-month"],
+                "courts.html": ["court-table", "court-cards", "court-bars"],
+                "regions.html": ["region-table", "region-gugun", "region-bars"],
+                "calculators.html": ["bid-result", "dist-result", "loan-result"],
+            }.get(page, [])
+            empty = [eid for eid in expect if not json.loads(ctx.eval(
+                "JSON.stringify((__els[%s] && __els[%s].innerHTML || '').length)" % (json.dumps(eid), json.dumps(eid))))]
+            if errs:
+                bad(f"페이지 초기화 {page}", " / ".join(errs)[:300])
+            elif empty:
+                bad(f"렌더 결과 비어 있음 {page}", ",".join(empty))
+            elif miss:
+                bad(f"없는 id 참조 {page}", ",".join(sorted(set(miss))))
+            elif page == "calculators.html" and "0만원 시세" in json.loads(ctx.eval("JSON.stringify((__els['bid-result']||{}).innerHTML||'')")):
+                bad("계산기 입찰가 결과", "입찰가가 0으로 계산됨")
+            else:
+                ok(f"페이지 초기화 {page} (id 참조 정상)")
+        except Exception as e:  # noqa: BLE001
+            bad(f"페이지 초기화 {page}", str(e)[:400])
+
+
+def check_css_coverage():
+    """렌더러가 실제로 만들어 내는 클래스가 CSS에 정의되어 있는지 확인."""
+    css = read("assets/style.css")
+    defined = set(re.findall(r"\.([a-zA-Z][\w-]*)", css))
+    with open(os.path.join(ROOT, "data", "auctions.json"), encoding="utf-8") as f:
+        data_json = f.read()
+
+    js = (
+        "globalThis.window = globalThis;\n"
+        "var module = { exports: {} };\n"
+        + read("assets/core.js")
+        + "\nvar C = module.exports;\nvar D = " + data_json + ";\n"
+        + "var it = D.items[0];\n"
+        + "var q = C.computeQuota({guestDailyViews:3,memberDailyViews:6,maxDailyViews:15,milestones:[60,180,300],rewardPerMilestone:3},{member:true,used:4,claimed:[60]});\n"
+        + "var out = [C.renderItemCard(it), C.renderItemCards([it]), C.renderCompactRow(it),\n"
+        + "  C.renderStats(C.stats(D.items, '2026-12-14')), C.renderCalendar(C.calendar(D.items,2026,12),{}),\n"
+        + "  C.renderBars(C.stats(D.items).bySido, {}), C.renderCourtTable(C.stats(D.items).byCourt),\n"
+        + "  C.renderRights(it), C.renderMarket(it), C.renderDistributionMini(it),\n"
+        + "  C.renderGateLock(q), C.renderStayBar(q, 70, {rewardPerMilestone:3}),\n"
+        + "  C.renderDetail(it, {allowed:true, today:'2026-12-14', quota:q}).head,\n"
+        + "  C.renderDetail(it, {allowed:true, today:'2026-12-14', quota:q}).gated].join('');\n"
+        + "globalThis.__HTML = out;"
+    )
+    try:
+        ctx = quickjs.Context()
+        ctx.set_time_limit(20)
+        ctx.eval(js)
+        rendered = ctx.eval("globalThis.__HTML")
+    except Exception as e:  # noqa: BLE001
+        bad("CSS 커버리지(렌더)", str(e)[:300])
+        return
+
+    classes = set()
+    for chunk in re.findall(r'class="([^"]+)"', rendered):
+        for c in chunk.split():
+            c = c.strip()
+            if c and re.match(r"^[a-zA-Z][\w-]*$", c):
+                classes.add(c)
+    for page in PAGES:
+        for chunk in re.findall(r'class="([^"]+)"', read(page)):
+            for c in chunk.split():
+                if c and re.match(r"^[a-zA-Z][\w-]*$", c):
+                    classes.add(c)
+
+    missing = sorted(c for c in classes if c not in defined)
+    if missing:
+        warn("CSS 미정의 클래스", ",".join(missing[:15]))
+    else:
+        ok(f"CSS 클래스 커버리지 ({len(classes)}개 클래스 모두 정의됨)")
+
+
+def check_responsive():
+    """실제 렌더러가 없으므로, 모바일(390px) 넘침을 일으키는 구조를 정적으로 점검한다."""
+    problems = []
+    for page in PAGES:
+        html = read(page)
+        if 'name="viewport"' not in html:
+            problems.append(f"{page}: viewport 메타 없음")
+        # 표는 반드시 스크롤 래퍼 안에
+        for m in re.finditer(r"<table", html):
+            window = html[max(0, m.start() - 400): m.start()]
+            if "table-wrap" not in window:
+                problems.append(f"{page}: <table> 이 .table-wrap 밖")
+        # 인라인 고정 폭이 390px 를 넘으면 모바일에서 넘침
+        for m in re.finditer(r'style="[^"]*width:\s*(\d{3,4})px', html):
+            if int(m.group(1)) > 360:
+                problems.append(f"{page}: 인라인 폭 {m.group(1)}px")
+    css = read("assets/style.css")
+    for bp in ("max-width: 980px", "max-width: 720px", "max-width: 420px"):
+        if bp not in css:
+            problems.append(f"CSS 브레이크포인트 누락: {bp}")
+    if "overflow-x: auto" not in css:
+        problems.append("CSS 표 가로 스크롤 규칙 없음")
+    if "grid-template-columns: repeat(3, 1fr)" not in css:
+        problems.append("카드 3열 그리드 없음(데스크톱)")
+    if problems:
+        for p in problems[:8]:
+            bad("반응형 구조", p)
+    else:
+        ok("반응형 구조(뷰포트·표 스크롤·브레이크포인트 980/720/420)")
+
+
+def check_html():
+    for page in PAGES:
+        try:
+            status, ctype, body = get(page)
+        except Exception as e:  # noqa: BLE001
+            bad("HTTP " + page, str(e)[:200])
+            continue
+        if status != 200:
+            bad("HTTP " + page, str(status))
+            continue
+        ok("HTTP 200 " + page)
+        c = Checker()
+        c.feed(body)
+        if c.errors:
+            bad("태그 균형 " + page, "; ".join(c.errors[:5]))
+        else:
+            ok("태그 균형 " + page)
+        if c.stack:
+            bad("미닫힌 태그 " + page, ",".join(c.stack[:6]))
+        if c.dup:
+            bad("중복 id " + page, ",".join(sorted(set(c.dup))[:6]))
+        else:
+            ok("중복 id 없음 " + page)
+        if not c.title.strip():
+            bad("title " + page)
+        if page != "404.html" and not c.metas.get("description"):
+            bad("description " + page)
+        if page not in ("404.html",) and not any("canonical" in l for l in []):
+            pass
+        # 로컬 자원 존재 확인
+        for url in c.links + c.scripts + c.imgs:
+            if not url or url.startswith(("http", "data:", "mailto:", "#", "//")):
+                continue
+            path = urllib.parse.urlsplit(url).path.lstrip("/")
+            if not path:
+                continue
+            target = os.path.join(ROOT, path)
+            if not os.path.exists(target):
+                bad(f"깨진 경로 {page}", url)
+        for need in ("config.js", "assets/core.js", "assets/gate.js", "assets/app.js"):
+            if page not in ("404.html",) and need not in " ".join(c.scripts):
+                bad(f"필수 스크립트 누락 {page}", need)
+    ok("HTML/경로 검사 완료")
+
+
+def check_sql():
+    """supabase/schema.sql 문법 검증(pglast 가 있으면). PL/pgSQL 본문은 서버 실행으로만 확인 가능."""
+    try:
+        import pglast  # noqa: F401
+    except Exception:  # noqa: BLE001
+        warn("SQL 검증", "pglast 없음 — pip install pglast 후 재실행하면 문법 검사됨")
+        return
+    sql = read("supabase/schema.sql")
+    try:
+        trees = pglast.parse_sql(sql)
+        ok(f"schema.sql SQL 파싱 ({len(trees)}개 문장)")
+    except Exception as e:  # noqa: BLE001
+        bad("schema.sql SQL 파싱", str(e)[:300])
+    for need in ("max_daily_views between 0 and 15", "least(", "security definer", "enable row level security"):
+        if need not in sql:
+            bad("schema.sql 필수 조항", need)
+
+
+def check_data():
+    with open(os.path.join(ROOT, "data", "auctions.json"), encoding="utf-8") as f:
+        d = json.load(f)
+    items = d["items"]
+    if len(items) < 20:
+        bad("샘플 건수", f"{len(items)}건 (20건 이상 필요)")
+    else:
+        ok(f"샘플 건수 {len(items)}건")
+    ids = [i["id"] for i in items]
+    if len(ids) != len(set(ids)):
+        bad("중복 id", str([x for x in ids if ids.count(x) > 1][:5]))
+    else:
+        ok("물건 id 유일")
+    required = ["id", "kind", "court", "caseNo", "address", "region", "usage", "appraisal",
+                "minPrice", "minRate", "failedCount", "auctionDate", "deposit", "rights"]
+    missing = [(i.get("id"), k) for i in items for k in required if k not in i or i[k] in (None, "")]
+    if missing:
+        bad("필수 필드 누락", str(missing[:6]))
+    else:
+        ok("필수 필드 완비")
+    bad_math = []
+    for i in items:
+        calc = round(i["minPrice"] / i["appraisal"] * 100, 1) if i["appraisal"] else 0
+        if abs(calc - i["minRate"]) > 0.15:
+            bad_math.append((i["id"], calc, i["minRate"]))
+        if not (1900 <= int(i["auctionDate"][:4]) <= 2100):
+            bad_math.append((i["id"], "date", i["auctionDate"]))
+        if (i.get("rights") or {}).get("summary") is None:
+            bad_math.append((i["id"], "rights.summary"))
+    if bad_math:
+        bad("데이터 정합성", str(bad_math[:5]))
+    else:
+        ok("최저가율·날짜 정합성")
+    sido = {i["region"]["sido"] for i in items}
+    if len(sido) < 10:
+        warn("지역 다양성", f"{len(sido)}개 시도")
+    else:
+        ok(f"지역 {len(sido)}개 시도")
+    if d["meta"].get("source") != "sample":
+        warn("meta.source", d["meta"].get("source"))
+    else:
+        ok("meta.source=sample (예시 배너 표시)")
+
+    # JS 사본 동기화
+    with open(os.path.join(ROOT, "assets", "auctions-data.js"), encoding="utf-8") as f:
+        js = f.read()
+    if f'"count":{len(items)}' not in js.replace(" ", ""):
+        warn("auctions-data.js", "건수 표기가 JSON과 다를 수 있음")
+    try:
+        payload = js[js.index("window.AUCTION_DATA = ") + len("window.AUCTION_DATA = "):].rstrip().rstrip(";")
+        copy = json.loads(payload)
+        if len(copy["items"]) != len(items):
+            bad("JS 사본 건수", f"{len(copy['items'])} vs {len(items)}")
+        else:
+            ok("JS 사본 동기화")
+    except Exception as e:  # noqa: BLE001
+        bad("JS 사본 파싱", str(e)[:200])
+
+
+def check_site_files():
+    # sitemap
+    sm = read("sitemap.xml")
+    locs = re.findall(r"<loc>([^<]+)</loc>", sm)
+    if len(locs) < 8:
+        bad("sitemap URL 수", str(len(locs)))
+    else:
+        ok(f"sitemap {len(locs)}개 URL")
+    for loc in locs:
+        path = urllib.parse.urlsplit(loc).path.lstrip("/") or "index.html"
+        if path != "index.html" and not os.path.exists(os.path.join(ROOT, path)):
+            bad("sitemap 대상 없음", loc)
+    for page in PAGES:
+        if page in ("item.html", "404.html"):
+            continue
+        if f"auction.wishwifi.com/{'' if page == 'index.html' else page}" not in sm:
+            warn("sitemap 누락", page)
+
+    # robots
+    rb = read("robots.txt")
+    if "Sitemap: https://auction.wishwifi.com/sitemap.xml" not in rb:
+        bad("robots.txt sitemap")
+    else:
+        ok("robots.txt")
+
+    # ads.txt
+    ads = read("ads.txt")
+    if "pub-8530756154544319" not in ads or "f08c47fec0942fa0" not in ads:
+        bad("ads.txt", ads)
+    else:
+        ok("ads.txt")
+
+    # manifest
+    mf = json.loads(read("manifest.webmanifest"))
+    for key in ("name", "short_name", "start_url", "display", "icons", "theme_color"):
+        if key not in mf:
+            bad("manifest 키", key)
+    for icon in mf["icons"]:
+        if not os.path.exists(os.path.join(ROOT, icon["src"])):
+            bad("manifest 아이콘 없음", icon["src"])
+    if mf.get("display") != "standalone":
+        warn("manifest display", mf.get("display"))
+    else:
+        ok("manifest")
+
+    # 애드센스 코드
+    for page in ("index.html", "search.html", "item.html", "calculators.html"):
+        body = read(page)
+        if "ca-pub-8530756154544319" not in body:
+            bad("애드센스 코드 " + page)
+        if "adsbygoogle" not in body:
+            bad("광고 슬롯 " + page)
+    ok("애드센스 코드 확인")
+
+    # 15건 상한이 UI·설정·스키마에 모두 있는지
+    cfg = read("config.js")
+    schema = read("supabase/schema.sql")
+    if "maxDailyViews: 15" not in cfg:
+        bad("config maxDailyViews", "15 미설정")
+    else:
+        ok("config maxDailyViews=15")
+    if "between 0 and 15" not in schema or "least(cfg.max_daily_views" not in schema:
+        bad("schema 15건 상한", "제약/최소값 표현 확인 필요")
+    else:
+        ok("schema 15건 상한")
+
+    # 금지 도구(브라우저 자동화) 흔적 없음 — 정적 사이트여야 함
+    if os.path.exists(os.path.join(ROOT, "package.json")):
+        warn("package.json", "빌드 단계 없는 정적 사이트여야 함")
+
+
+def main():
+    print("▶ 로컬 정적 서버 기동")
+    httpd = serve()
+    try:
+        print("▶ HTML / 경로 검사")
+        check_html()
+        print("▶ JS 문법 검사")
+        check_js_syntax()
+        print("▶ core.js 로직 테스트")
+        check_core_logic()
+        print("▶ gate.js 한도 테스트")
+        check_gate()
+        print("▶ 반응형 구조 점검")
+        check_responsive()
+        print("▶ 페이지 초기화 시뮬레이션")
+        check_page_init()
+        check_css_coverage()
+        print("▶ SQL 문법")
+        check_sql()
+        print("▶ 데이터 정합성")
+        check_data()
+        print("▶ 사이트 구성 파일")
+        check_site_files()
+    finally:
+        httpd.shutdown()
+
+    print("\n" + "=" * 60)
+    print(f"통과 {len(PASS)} · 실패 {len(FAIL)} · 경고 {len(WARN)}")
+    if WARN:
+        print("\n[경고]")
+        for n, d in WARN:
+            print(f"  · {n} {d}")
+    if FAIL:
+        print("\n[실패]")
+        for n, d in FAIL:
+            print(f"  ✗ {n} {d}")
+        print("=" * 60)
+        return 1
+    print("모든 검사 통과 ✅")
+    print("=" * 60)
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

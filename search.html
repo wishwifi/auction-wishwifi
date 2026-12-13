@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>경매 물건 검색 | 법원경매·공매 최저가·매각기일 | 경매온</title>
+<meta name="description" content="사건번호·지역·용도·법원·최저가율로 법원경매와 온비드 공매 물건을 검색하세요. 감정가 대비 최저가율, 유찰 횟수, 매각기일을 한눈에 비교할 수 있습니다.">
+<link rel="canonical" href="https://auction.wishwifi.com/search.html">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#1c3f94">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="경매온">
+<meta property="og:title" content="경매 물건 검색 | 경매온">
+<meta property="og:description" content="사건번호·지역·용도·법원·최저가율로 법원경매·공매 물건을 찾아보세요.">
+<meta property="og:url" content="https://auction.wishwifi.com/search.html">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%231c3f94'/%3E%3Ctext y='.92em' x='50' font-size='62' text-anchor='middle'%3E%F0%9F%8F%9B%EF%B8%8F%3C/text%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="assets/style.css?v=20261214a">
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8530756154544319" crossorigin="anonymous"></script>
+</head>
+<body data-page="search">
+<a class="skip" href="#main">본문으로 바로가기</a>
+<div class="stay-top" aria-hidden="true"><div id="stay-strip" role="progressbar" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0"></div></div>
+
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="./">
+      <span class="brand-mark" aria-hidden="true">🏛️</span>
+      <span class="brand-text"><b>경매온</b><span>auction.wishwifi.com</span></span>
+    </a>
+    <nav class="site-nav" aria-label="주요 메뉴">
+      <a href="search.html" aria-current="page">물건검색</a>
+      <a href="calendar.html">매각기일</a>
+      <a href="courts.html">법원별</a>
+      <a href="regions.html">지역별</a>
+      <a href="guide.html">경매절차</a>
+      <a href="glossary.html">권리분석 용어</a>
+      <a href="calculators.html">계산기</a>
+    </nav>
+    <div class="header-tools"><div id="auth-slot"></div></div>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap">
+  <div class="detail-head" style="margin-top:22px">
+    <div class="detail-head__nav"><a href="./">홈</a> <span aria-hidden="true">›</span> <span>물건 검색</span></div>
+    <h1>경매 물건 검색</h1>
+    <p class="detail-head__addr" style="margin-bottom:0">사건번호·지역·용도·법원·최저가율로 찾아보세요. 카드를 누르면 권리분석 상세로 들어갑니다.</p>
+  </div>
+
+  <div id="data-note" hidden></div>
+
+  <section class="panel" aria-labelledby="filter-title">
+    <div class="panel__head"><h2 class="h2" id="filter-title" style="font-size:17px">검색 조건</h2>
+      <button type="button" class="btn btn-ghost btn-sm" id="f-reset">조건 초기화</button></div>
+    <form id="search-form" class="search-bar" role="search">
+      <div class="field field--wide">
+        <label for="f-q">검색어</label>
+        <input id="f-q" type="search" placeholder="사건번호 · 지역 · 법원 · 용도" autocomplete="off">
+      </div>
+      <div class="field"><label for="f-sido">지역</label><select id="f-sido"></select></div>
+      <div class="field"><label for="f-usage">용도</label><select id="f-usage"></select></div>
+      <div class="field"><label for="f-court">법원</label><select id="f-court"></select></div>
+      <div class="field"><label for="f-kind">구분</label>
+        <select id="f-kind">
+          <option value="">전체</option>
+          <option value="court">법원경매</option>
+          <option value="onbid">온비드 공매</option>
+        </select>
+      </div>
+      <div class="field"><label for="f-rate">최저가율</label>
+        <select id="f-rate">
+          <option value="">전체</option>
+          <option value="35">35% 이하</option>
+          <option value="50">50% 이하</option>
+          <option value="70">70% 이하</option>
+          <option value="100">100% 이하</option>
+        </select>
+      </div>
+      <div class="field"><label for="f-sort">정렬</label>
+        <select id="f-sort">
+          <option value="date">매각기일 빠른 순</option>
+          <option value="dateDesc">매각기일 늦은 순</option>
+          <option value="rate">최저가율 낮은 순</option>
+          <option value="rateDesc">최저가율 높은 순</option>
+          <option value="priceAsc">최저가 낮은 순</option>
+          <option value="price">최저가 높은 순</option>
+          <option value="views">조회 많은 순</option>
+        </select>
+      </div>
+    </form>
+  </section>
+
+  <div class="ad-slot">
+    <div class="ad-label">광고</div>
+    <ins class="adsbygoogle" style="display:block" data-ad-client="ca-pub-8530756154544319" data-ad-slot="7372049826" data-ad-format="horizontal" data-full-width-responsive="true"></ins>
+    <script>(adsbygoogle = window.adsbygoogle || []).push({});</script>
+  </div>
+
+  <section class="section" aria-label="검색 결과">
+    <div class="section-head">
+      <p id="result-count" class="small" style="margin:0"></p>
+      <span class="small dim">상세 열람은 <b data-gatelimit>3건</b> 남았습니다</span>
+    </div>
+    <div id="result-list" aria-live="polite"></div>
+  </section>
+
+  <section class="section" aria-labelledby="dist-title">
+    <div class="panel">
+      <h2 class="h2" id="dist-title" style="font-size:17px">결과 지역 분포</h2>
+      <p class="small">검색 결과가 어느 지역에 몰려 있는지 보여 줍니다. 오른쪽은 평균 최저가율입니다.</p>
+      <div id="result-summary"></div>
+    </div>
+  </section>
+
+  <section class="section">
+    <div class="panel">
+      <h2 class="h2" style="font-size:17px">검색 팁</h2>
+      <ul class="small">
+        <li><b>사건번호</b>는 숫자만 넣어도 됩니다. "12345"로 검색하면 2025타경12345가 나옵니다.</li>
+        <li><b>최저가율</b>이 낮다고 좋은 물건은 아닙니다. 유찰 횟수가 많을수록 인수 권리와 명도 문제가 숨어 있을 수 있습니다.</li>
+        <li>카드의 <b>보증금</b>은 최저가의 10%입니다. 입찰 전날까지 법원에 납부해야 합니다.</li>
+      </ul>
+    </div>
+  </section>
+</div>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-brand">
+      <a class="brand" href="./">
+        <span class="brand-mark" aria-hidden="true">🏛️</span>
+        <span class="brand-text"><b>경매온</b><span>auction.wishwifi.com</span></span>
+      </a>
+      <p>법원경매·온비드 공매 물건을 한곳에서 찾아보는 무료 정보 사이트입니다.</p>
+    </div>
+    <div>
+      <h4>물건 찾기</h4>
+      <ul>
+        <li><a href="search.html">물건 검색</a></li>
+        <li><a href="calendar.html">매각기일 캘린더</a></li>
+        <li><a href="courts.html">법원별 현황</a></li>
+        <li><a href="regions.html">지역별 현황</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>자료실</h4>
+      <ul>
+        <li><a href="guide.html">경매 절차 안내</a></li>
+        <li><a href="glossary.html">권리분석 용어사전</a></li>
+        <li><a href="calculators.html">수익률 계산기</a></li>
+        <li><a href="privacy.html">개인정보처리방침</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="copyright">
+    <span>© <span id="year">2026</span> 경매온 · 무료 정보 사이트 (투자 자문 아님)</span>
+    <span>문의: <a href="https://www.wishwifi.com/" target="_blank" rel="noopener">위시 와이파이 블로그</a></span>
+  </div>
+</footer>
+
+<div class="stay-bar" id="stay-bar" role="region" aria-label="체류시간 보상 게이지"></div>
+
+<script src="config.js?v=20261214a"></script>
+<script src="assets/auctions-data.js?v=20261214a"></script>
+<script src="assets/core.js?v=20261214a"></script>
+<script src="assets/gate.js?v=20261214a"></script>
+<script src="assets/ads.js?v=20261214a"></script>
+<script src="assets/app.js?v=20261214a"></script>
+</body>
+</html>

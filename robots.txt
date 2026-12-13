@@ -1,0 +1,4 @@
+User-agent: *
+Allow: /
+
+Sitemap: https://auction.wishwifi.com/sitemap.xml

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>법원별 경매 현황 | 진행 건수·평균 최저가율 | 경매온</title>
+<meta name="description" content="전국 법원·지원별 경매 진행 건수와 평균 최저가율, 유찰 비중, 다음 매각기일을 한 번에 비교하세요.">
+<link rel="canonical" href="https://auction.wishwifi.com/courts.html">
+<meta name="robots" content="index,follow">
+<meta name="theme-color" content="#1c3f94">
+<meta property="og:type" content="website">
+<meta property="og:site_name" content="경매온">
+<meta property="og:title" content="법원별 경매 현황 | 경매온">
+<meta property="og:description" content="법원별 진행 건수와 평균 최저가율을 비교해 보세요.">
+<meta property="og:url" content="https://auction.wishwifi.com/courts.html">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%231c3f94'/%3E%3Ctext y='.92em' x='50' font-size='62' text-anchor='middle'%3E%F0%9F%8F%9B%EF%B8%8F%3C/text%3E%3C/svg%3E">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
+<link rel="stylesheet" href="assets/style.css?v=20261214a">
+<script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8530756154544319" crossorigin="anonymous"></script>
+</head>
+<body data-page="courts">
+<a class="skip" href="#main">본문으로 바로가기</a>
+<div class="stay-top" aria-hidden="true"><div id="stay-strip" role="progressbar" aria-valuemin="0" aria-valuemax="15" aria-valuenow="0"></div></div>
+
+<header class="site-header">
+  <div class="header-inner">
+    <a class="brand" href="./">
+      <span class="brand-mark" aria-hidden="true">🏛️</span>
+      <span class="brand-text"><b>경매온</b><span>auction.wishwifi.com</span></span>
+    </a>
+    <nav class="site-nav" aria-label="주요 메뉴">
+      <a href="search.html">물건검색</a>
+      <a href="calendar.html">매각기일</a>
+      <a href="courts.html" aria-current="page">법원별</a>
+      <a href="regions.html">지역별</a>
+      <a href="guide.html">경매절차</a>
+      <a href="glossary.html">권리분석 용어</a>
+      <a href="calculators.html">계산기</a>
+    </nav>
+    <div class="header-tools"><div id="auth-slot"></div></div>
+  </div>
+</header>
+
+<main id="main">
+<div class="wrap">
+  <div class="detail-head" style="margin-top:22px">
+    <div class="detail-head__nav"><a href="./">홈</a> <span aria-hidden="true">›</span> <span>법원별 현황</span></div>
+    <h1>법원별 경매 현황</h1>
+    <p class="detail-head__addr" style="margin-bottom:0">같은 값이라도 법원마다 낙찰가율과 유찰 흐름이 다릅니다. 내가 입찰할 법원의 평균 최저가율을 먼저 확인하세요.</p>
+  </div>
+
+  <div id="data-note" hidden></div>
+
+  <section class="section" aria-labelledby="cb-title">
+    <div class="section-head">
+      <div>
+        <h2 id="cb-title">법원별 진행 건수</h2>
+        <p>막대는 건수, 오른쪽 숫자는 평균 최저가율입니다.</p>
+      </div>
+      <span class="tag" id="court-count">-</span>
+    </div>
+    <div class="panel"><div id="court-bars"></div></div>
+  </section>
+
+  <div class="ad-slot">
+    <div class="ad-label">광고</div>
+    <ins class="adsbygoogle" style="display:block" data-ad-client="ca-pub-8530756154544319" data-ad-slot="7372049826" data-ad-format="horizontal" data-full-width-responsive="true"></ins>
+    <script>(adsbygoogle = window.adsbygoogle || []).push({});</script>
+  </div>
+
+  <section class="section" aria-labelledby="ct-title">
+    <div class="section-head"><div><h2 id="ct-title">법원별 상세</h2><p>최저가 합계와 다음 매각기일까지 함께 봅니다.</p></div></div>
+    <div id="court-table"></div>
+  </section>
+
+  <section class="section" aria-labelledby="cc-title">
+    <div class="section-head"><div><h2 id="cc-title">법원별 물건 미리보기</h2><p>물건이 많은 법원 순서입니다.</p></div></div>
+    <div class="cards" id="court-cards"></div>
+  </section>
+
+  <section class="section">
+    <div class="prose">
+      <h2>법원별로 무엇을 봐야 할까</h2>
+      <p>경매는 <b>물건 소재지를 관할하는 법원</b>에서 진행됩니다. 아파트 한 채를 사더라도 서울중앙지법과 수원지법은 매각기일 운영, 입찰 경쟁, 유찰 흐름이 다릅니다. 같은 최저가라도 어느 법원인지에 따라 실제 낙찰가가 달라지는 이유입니다.</p>
+
+      <h3>1. 평균 최저가율</h3>
+      <p>그 법원에서 진행 중인 물건들의 최저가가 감정가 대비 몇 %인지 평균을 낸 값입니다. 이 숫자가 낮으면 유찰이 많이 쌓인 물건이 많다는 뜻이고, 그만큼 <b>권리 문제·명도 리스크</b>가 섞여 있을 가능성이 큽니다. 반대로 100%에 가까우면 신건 비중이 높습니다.</p>
+
+      <h3>2. 유찰 비중</h3>
+      <p>진행 물건 중 한 번이라도 유찰된 물건의 비율입니다. 유찰이 많은 법원은 입찰 경쟁이 약하거나, 물건 자체에 문제가 있는 경우가 많습니다. 다만 지역 경기 영향도 크므로 지역별 현황과 함께 보세요.</p>
+
+      <h3>3. 다음 매각기일</h3>
+      <p>준비 기간을 정하는 기준입니다. 7일 안에 매각기일이 있으면 등기부등본·현황조사서를 뜯어볼 시간이 부족합니다. 처음이라면 최소 2주 이상 여유가 있는 물건부터 보는 편이 안전합니다.</p>
+
+      <h3>4. 법원별 입찰 방식의 차이</h3>
+      <ul>
+        <li><b>입찰표 작성</b> — 법원마다 법정 입구에서 입찰표를 배부하고, 마감 시각이 몇 분 차이로 갈립니다.</li>
+        <li><b>공동입찰</b> — 공동명의로 입찰할 때 위임장·인감증명서가 필요합니다.</li>
+        <li><b>전자입찰</b> — 일부 법원·공매는 인터넷 입찰을 병행합니다. 온비드 공매는 전자입찰만 가능합니다.</li>
+      </ul>
+      <p class="small dim">관련 자료: <a href="guide.html">경매 절차 안내</a> · <a href="calendar.html">매각기일 캘린더</a> · <a href="regions.html">지역별 현황</a></p>
+    </div>
+  </section>
+</div>
+</main>
+
+<footer class="site-footer">
+  <div class="footer-inner">
+    <div class="footer-brand">
+      <a class="brand" href="./">
+        <span class="brand-mark" aria-hidden="true">🏛️</span>
+        <span class="brand-text"><b>경매온</b><span>auction.wishwifi.com</span></span>
+      </a>
+      <p>법원경매·온비드 공매 물건을 한곳에서 찾아보는 무료 정보 사이트입니다.</p>
+    </div>
+    <div>
+      <h4>물건 찾기</h4>
+      <ul>
+        <li><a href="search.html">물건 검색</a></li>
+        <li><a href="calendar.html">매각기일 캘린더</a></li>
+        <li><a href="courts.html">법원별 현황</a></li>
+        <li><a href="regions.html">지역별 현황</a></li>
+      </ul>
+    </div>
+    <div>
+      <h4>자료실</h4>
+      <ul>
+        <li><a href="guide.html">경매 절차 안내</a></li>
+        <li><a href="glossary.html">권리분석 용어사전</a></li>
+        <li><a href="calculators.html">수익률 계산기</a></li>
+        <li><a href="privacy.html">개인정보처리방침</a></li>
+      </ul>
+    </div>
+  </div>
+  <div class="copyright">
+    <span>© <span id="year">2026</span> 경매온 · 무료 정보 사이트 (투자 자문 아님)</span>
+    <span>문의: <a href="https://www.wishwifi.com/" target="_blank" rel="noopener">위시 와이파이 블로그</a></span>
+  </div>
+</footer>
+
+<div class="stay-bar" id="stay-bar" role="region" aria-label="체류시간 보상 게이지"></div>
+
+<script src="config.js?v=20261214a"></script>
+<script src="assets/auctions-data.js?v=20261214a"></script>
+<script src="assets/core.js?v=20261214a"></script>
+<script src="assets/gate.js?v=20261214a"></script>
+<script src="assets/ads.js?v=20261214a"></script>
+<script src="assets/app.js?v=20261214a"></script>
+</body>
+</html>

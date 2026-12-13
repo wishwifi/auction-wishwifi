@@ -1,0 +1,793 @@
+/* =========================================================================
+   assets/core.js — 경매온 공통 로직
+   · 화면과 무관한 순수 함수(포맷·필터·통계·계산기) + HTML 문자열 렌더러
+   · 브라우저에서는 window.AuctionCore, Node/테스트에서는 module.exports
+   ========================================================================= */
+(function (root, factory) {
+  if (typeof module === "object" && module.exports) {
+    module.exports = factory();
+  } else {
+    root.AuctionCore = factory();
+  }
+})(typeof globalThis !== "undefined" ? globalThis : this, function () {
+  "use strict";
+
+  /* ---------------------------------------------------------------- 숫자·날짜 */
+  var WEEKDAYS = ["일", "월", "화", "수", "목", "금", "토"];
+
+  function comma(n) {
+    var s = String(Math.round(Math.abs(n)));
+    return s.replace(/\B(?=(\d{3})+(?!\d))/g, ",");
+  }
+
+  function fmtWon(n) {
+    if (n === null || n === undefined || isNaN(n)) return "-";
+    var num = Math.round(Number(n));
+    var sign = num < 0 ? "-" : "";
+    num = Math.abs(num);
+    var eok = Math.floor(num / 100000000);
+    var man = Math.round((num - eok * 100000000) / 10000);
+    if (eok && man) return sign + comma(eok) + "억 " + comma(man) + "만원";
+    if (eok) return sign + comma(eok) + "억원";
+    return sign + comma(man) + "만원";
+  }
+
+  function fmtWonShort(n) {
+    if (!n) return "0";
+    var eok = Number(n) / 100000000;
+    if (eok >= 1) return (Math.round(eok * 10) / 10) + "억";
+    return comma(Number(n) / 10000) + "만";
+  }
+
+  function fmtPct(x, digits) {
+    if (x === null || x === undefined || isNaN(x)) return "-";
+    var d = digits === undefined ? 1 : digits;
+    return (Math.round(Number(x) * Math.pow(10, d)) / Math.pow(10, d)).toFixed(d) + "%";
+  }
+
+  function fmtNum(n) {
+    return comma(n);
+  }
+
+  function pad2(n) {
+    return n < 10 ? "0" + n : String(n);
+  }
+
+  /** Date -> "YYYY-MM-DD" (로컬 기준) */
+  function isoDate(d) {
+    return d.getFullYear() + "-" + pad2(d.getMonth() + 1) + "-" + pad2(d.getDate());
+  }
+
+  function parseIso(iso) {
+    if (!iso) return null;
+    var p = String(iso).slice(0, 10).split("-");
+    if (p.length !== 3) return null;
+    return new Date(Number(p[0]), Number(p[1]) - 1, Number(p[2]));
+  }
+
+  function todayIso(now) {
+    return isoDate(now || new Date());
+  }
+
+  function addDays(iso, days) {
+    var d = parseIso(iso);
+    if (!d) return iso;
+    d.setDate(d.getDate() + days);
+    return isoDate(d);
+  }
+
+  function weekday(iso) {
+    var d = parseIso(iso);
+    return d ? WEEKDAYS[d.getDay()] : "";
+  }
+
+  function fmtDate(iso) {
+    if (!iso) return "-";
+    var d = parseIso(iso);
+    if (!d) return iso;
+    return d.getFullYear() + "." + pad2(d.getMonth() + 1) + "." + pad2(d.getDate()) + "(" + WEEKDAYS[d.getDay()] + ")";
+  }
+
+  function fmtDateShort(iso) {
+    if (!iso) return "-";
+    var d = parseIso(iso);
+    if (!d) return iso;
+    return (d.getMonth() + 1) + "/" + d.getDate();
+  }
+
+  function daysBetween(fromIso, toIso) {
+    var a = parseIso(fromIso), b = parseIso(toIso);
+    if (!a || !b) return null;
+    var ms = new Date(b.getFullYear(), b.getMonth(), b.getDate()) - new Date(a.getFullYear(), a.getMonth(), a.getDate());
+    return Math.round(ms / 86400000);
+  }
+
+  function dday(iso, today) {
+    var n = daysBetween(today || todayIso(), iso);
+    if (n === null) return "";
+    if (n === 0) return "오늘";
+    if (n > 0) return "D-" + n;
+    return "D+" + Math.abs(n);
+  }
+
+  function escapeHtml(s) {
+    return String(s === null || s === undefined ? "" : s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;")
+      .replace(/'/g, "&#39;");
+  }
+
+  /* ---------------------------------------------------------------- 필터·정렬 */
+  function includesText(hay, needle) {
+    return String(hay || "").toLowerCase().indexOf(String(needle || "").toLowerCase()) >= 0;
+  }
+
+  function filterItems(items, f) {
+    f = f || {};
+    var out = (items || []).filter(function (it) {
+      if (f.kind && it.kind !== f.kind) return false;
+      if (f.sido && it.region.sido !== f.sido) return false;
+      if (f.sigungu && it.region.sigungu !== f.sigungu) return false;
+      if (f.usage && it.usage !== f.usage) return false;
+      if (f.court && it.court !== f.court) return false;
+      if (f.status && it.status !== f.status) return false;
+      if (f.maxRate !== undefined && f.maxRate !== null && f.maxRate !== "" && it.minRate > Number(f.maxRate)) return false;
+      if (f.failedMin !== undefined && f.failedMin !== null && f.failedMin !== "" && it.failedCount < Number(f.failedMin)) return false;
+      if (f.minPriceMax && it.minPrice > Number(f.minPriceMax)) return false;
+      if (f.from && it.auctionDate < f.from) return false;
+      if (f.to && it.auctionDate > f.to) return false;
+      if (f.q) {
+        var hay = [it.caseNo, it.address, it.court, it.usage, it.region.sido, it.region.sigungu, it.region.dong, it.owner, (it.tags || []).join(" ")].join(" ");
+        if (!includesText(hay, f.q)) return false;
+      }
+      return true;
+    });
+    return out;
+  }
+
+  var SORTS = {
+    date: function (a, b) { return a.auctionDate < b.auctionDate ? -1 : a.auctionDate > b.auctionDate ? 1 : 0; },
+    dateDesc: function (a, b) { return a.auctionDate > b.auctionDate ? -1 : a.auctionDate < b.auctionDate ? 1 : 0; },
+    rate: function (a, b) { return a.minRate - b.minRate; },
+    rateDesc: function (a, b) { return b.minRate - a.minRate; },
+    price: function (a, b) { return b.minPrice - a.minPrice; },
+    priceAsc: function (a, b) { return a.minPrice - b.minPrice; },
+    views: function (a, b) { return b.views - a.views; }
+  };
+
+  function sortItems(items, key) {
+    var fn = SORTS[key] || SORTS.date;
+    return (items || []).slice().sort(fn);
+  }
+
+  /* ---------------------------------------------------------------- 통계 */
+  function avg(arr) {
+    if (!arr.length) return 0;
+    var s = 0;
+    for (var i = 0; i < arr.length; i++) s += arr[i];
+    return s / arr.length;
+  }
+
+  function groupBy(items, keyFn) {
+    var map = {};
+    (items || []).forEach(function (it) {
+      var k = keyFn(it);
+      if (!map[k]) map[k] = [];
+      map[k].push(it);
+    });
+    return map;
+  }
+
+  function stats(items, today) {
+    items = items || [];
+    var t = today || todayIso();
+    var rates = items.map(function (i) { return i.minRate; });
+    var in7 = items.filter(function (i) {
+      var d = daysBetween(t, i.auctionDate);
+      return d !== null && d >= 0 && d <= 7;
+    });
+    var todayItems = items.filter(function (i) { return i.auctionDate === t; });
+    var bySido = Object.keys(groupBy(items, function (i) { return i.region.sido; })).map(function (sido) {
+      var list = items.filter(function (i) { return i.region.sido === sido; });
+      return {
+        key: sido,
+        count: list.length,
+        avgRate: Math.round(avg(list.map(function (i) { return i.minRate; })) * 10) / 10,
+        minPriceSum: list.reduce(function (s, i) { return s + i.minPrice; }, 0),
+        nextDate: list.map(function (i) { return i.auctionDate; }).sort()[0],
+        items: list
+      };
+    }).sort(function (a, b) { return b.count - a.count; });
+
+    var byCourt = Object.keys(groupBy(items, function (i) { return i.court; })).map(function (court) {
+      var list = items.filter(function (i) { return i.court === court; });
+      return {
+        key: court,
+        count: list.length,
+        avgRate: Math.round(avg(list.map(function (i) { return i.minRate; })) * 10) / 10,
+        failed: list.filter(function (i) { return i.failedCount > 0; }).length,
+        nextDate: list.map(function (i) { return i.auctionDate; }).sort()[0],
+        sum: list.reduce(function (s, i) { return s + i.minPrice; }, 0)
+      };
+    }).sort(function (a, b) { return b.count - a.count; });
+
+    var byUsage = Object.keys(groupBy(items, function (i) { return i.usage; })).map(function (u) {
+      var list = items.filter(function (i) { return i.usage === u; });
+      return { key: u, count: list.length, avgRate: Math.round(avg(list.map(function (i) { return i.minRate; })) * 10) / 10 };
+    }).sort(function (a, b) { return b.count - a.count; });
+
+    return {
+      total: items.length,
+      today: todayItems.length,
+      week: in7.length,
+      newCount: items.filter(function (i) { return i.failedCount === 0; }).length,
+      failed: items.filter(function (i) { return i.failedCount > 0; }).length,
+      onbid: items.filter(function (i) { return i.kind === "onbid"; }).length,
+      court: items.filter(function (i) { return i.kind !== "onbid"; }).length,
+      avgRate: Math.round(avg(rates) * 10) / 10,
+      avgDiscount: Math.round((100 - avg(rates)) * 10) / 10,
+      minPriceSum: items.reduce(function (s, i) { return s + i.minPrice; }, 0),
+      bySido: bySido,
+      byCourt: byCourt,
+      byUsage: byUsage,
+      upcoming: in7
+    };
+  }
+
+  /* ---------------------------------------------------------------- 캘린더 */
+  /** 해당 월의 주 단위 배열. 각 셀: {iso, day, count, inMonth} */
+  function calendar(items, year, month) {
+    var first = new Date(year, month - 1, 1);
+    var startPad = first.getDay();
+    var daysInMonth = new Date(year, month, 0).getDate();
+    var prevMonthDays = new Date(year, month - 1, 0).getDate();
+    var counts = {};
+    (items || []).forEach(function (it) {
+      counts[it.auctionDate] = (counts[it.auctionDate] || 0) + 1;
+    });
+    var cells = [];
+    var i;
+    for (i = startPad - 1; i >= 0; i--) {
+      var pd = new Date(year, month - 2, prevMonthDays - i);
+      cells.push({ iso: isoDate(pd), day: pd.getDate(), count: counts[isoDate(pd)] || 0, inMonth: false });
+    }
+    for (i = 1; i <= daysInMonth; i++) {
+      var d = new Date(year, month - 1, i);
+      cells.push({ iso: isoDate(d), day: i, count: counts[isoDate(d)] || 0, inMonth: true });
+    }
+    while (cells.length % 7 !== 0) {
+      var nd = new Date(year, month - 1, cells.length - startPad + 1);
+      cells.push({ iso: isoDate(nd), day: nd.getDate(), count: counts[isoDate(nd)] || 0, inMonth: false });
+    }
+    var weeks = [];
+    for (i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
+    return { year: year, month: month, weeks: weeks, total: (items || []).filter(function (it) {
+      return it.auctionDate.slice(0, 7) === year + "-" + pad2(month);
+    }).length, counts: counts };
+  }
+
+  function shiftMonth(year, month, delta) {
+    var d = new Date(year, month - 1 + delta, 1);
+    return { year: d.getFullYear(), month: d.getMonth() + 1 };
+  }
+
+  /* ---------------------------------------------------------------- 열람 게이트 */
+  /**
+   * cfg: {guestDailyViews, memberDailyViews, maxDailyViews, milestones, rewardPerMilestone}
+   * st : {member:bool, used:int, claimed:[sec,...]}
+   */
+  function computeQuota(cfg, st) {
+    cfg = cfg || {};
+    st = st || {};
+    var guest = cfg.guestDailyViews === undefined ? 3 : cfg.guestDailyViews;
+    var memberBase = cfg.memberDailyViews === undefined ? 6 : cfg.memberDailyViews;
+    var cap = cfg.maxDailyViews === undefined ? 15 : cfg.maxDailyViews;
+    var milestones = cfg.milestones || [60, 180, 300];
+    var reward = cfg.rewardPerMilestone === undefined ? 3 : cfg.rewardPerMilestone;
+    var member = !!st.member;
+    var claimed = st.claimed || [];
+    var bonusRaw = member ? claimed.length * reward : 0;
+    var base = member ? memberBase : guest;
+    var limit = Math.min(cap, base + bonusRaw);
+    var used = Math.max(0, st.used || 0);
+    var remaining = Math.max(0, limit - used);
+    var next = null;
+    var i;
+    for (i = 0; i < milestones.length; i++) {
+      if (claimed.indexOf(milestones[i]) === -1) { next = milestones[i]; break; }
+    }
+    return {
+      member: member,
+      base: base,
+      bonusRaw: bonusRaw,
+      bonus: limit - base,
+      limit: limit,
+      cap: cap,
+      used: used,
+      viewUsed: Math.min(used, limit),
+      remaining: remaining,
+      capReached: limit >= cap,
+      maxReached: limit >= cap && remaining === 0,
+      nextMilestone: next,
+      claimed: claimed.slice(),
+      milestones: milestones.slice()
+    };
+  }
+
+  /** 체류 초 → 아직 받지 않은 마일스톤 중 달성한 것 */
+  function reachedMilestones(seconds, claimed, milestones) {
+    var out = [];
+    (milestones || []).forEach(function (m) {
+      if (seconds >= m && (claimed || []).indexOf(m) === -1) out.push(m);
+    });
+    return out;
+  }
+
+  /* ---------------------------------------------------------------- 계산기 */
+  function toNum(v, fallback) {
+    var n = Number(String(v === null || v === undefined ? "" : v).replace(/[^0-9.\-]/g, ""));
+    if (isNaN(n)) return fallback === undefined ? 0 : fallback;
+    return n;
+  }
+
+  /** 입찰가·총투자원가·마진 */
+  function calcBid(input) {
+    var p = input || {};
+    var appraisal = toNum(p.appraisal);
+    var targetRate = toNum(p.targetRate);
+    var transferRate = p.transferRate === undefined ? 4.6 : toNum(p.transferRate);
+    var legalRate = p.legalRate === undefined ? 0.35 : toNum(p.legalRate);
+    var accepted = toNum(p.accepted);
+    var repair = toNum(p.repair);
+    var eviction = toNum(p.eviction);
+    var marketPrice = toNum(p.marketPrice);
+    var minPrice = toNum(p.minPrice);
+
+    var bid = Math.round(appraisal * targetRate / 100);
+    var transferTax = Math.round(bid * transferRate / 100);
+    var legalFee = Math.round(bid * legalRate / 100);
+    var total = bid + transferTax + legalFee + accepted + repair + eviction;
+    var margin = marketPrice - total;
+    var marginRate = marketPrice > 0 ? margin / marketPrice * 100 : 0;
+    var belowMin = minPrice > 0 && bid < minPrice;
+
+    return {
+      bid: bid,
+      transferTax: transferTax,
+      legalFee: legalFee,
+      accepted: accepted,
+      repair: repair,
+      eviction: eviction,
+      total: total,
+      marketPrice: marketPrice,
+      margin: margin,
+      marginRate: Math.round(marginRate * 10) / 10,
+      belowMin: belowMin,
+      minPrice: minPrice
+    };
+  }
+
+  /** 목표 마진율을 지키는 최대 입찰가 */
+  function calcMaxBid(input) {
+    var p = input || {};
+    var marketPrice = toNum(p.marketPrice);
+    var targetMargin = toNum(p.targetMarginRate);
+    var transferRate = p.transferRate === undefined ? 4.6 : toNum(p.transferRate);
+    var legalRate = p.legalRate === undefined ? 0.35 : toNum(p.legalRate);
+    var cost = toNum(p.accepted) + toNum(p.repair) + toNum(p.eviction);
+    if (marketPrice <= 0) return 0;
+    var allowedTotal = marketPrice * (1 - targetMargin / 100);
+    var maxBid = (allowedTotal - cost) / (1 + (transferRate + legalRate) / 100);
+    if (maxBid < 0) return 0;
+    return Math.floor(maxBid / 10000) * 10000;
+  }
+
+  /** 배당 계산 (순위대로 배분) */
+  function calcDist(input) {
+    var p = input || {};
+    var salePrice = toNum(p.salePrice);
+    var cost = toNum(p.cost);
+    var claims = (p.claims || []).map(function (c, idx) {
+      return { name: c.name || ("채권 " + (idx + 1)), amount: toNum(c.amount), rank: c.rank === undefined ? idx + 1 : toNum(c.rank, idx + 1) };
+    }).slice().sort(function (a, b) { return a.rank - b.rank; });
+
+    var remain = salePrice - cost;
+    var rows = claims.map(function (c) {
+      var paid = Math.max(0, Math.min(remain, c.amount));
+      remain = remain - paid;
+      return {
+        name: c.name,
+        rank: c.rank,
+        amount: c.amount,
+        paid: paid,
+        short: c.amount - paid,
+        full: c.amount > 0 && paid >= c.amount
+      };
+    });
+    var totalClaims = claims.reduce(function (s, c) { return s + c.amount; }, 0);
+    var totalPaid = rows.reduce(function (s, r) { return s + r.paid; }, 0);
+    return {
+      salePrice: salePrice,
+      cost: cost,
+      rows: rows,
+      totalClaims: totalClaims,
+      totalPaid: totalPaid,
+      surplus: Math.max(0, remain),
+      coverage: totalClaims > 0 ? Math.round(totalPaid / totalClaims * 1000) / 10 : 0
+    };
+  }
+
+  /** 대출 수익률 (이자만 / 원리금균등) */
+  function calcLoan(input) {
+    var p = input || {};
+    var investment = toNum(p.investment);
+    var loan = toNum(p.loan);
+    var rate = toNum(p.rate);
+    var years = p.years === undefined ? 20 : toNum(p.years);
+    var rent = toNum(p.monthlyRent);
+    var vacancyRate = toNum(p.vacancyRate);
+    var opex = toNum(p.monthlyOpex);
+    var repayment = p.repayment === "amortizing" ? "amortizing" : "interest";
+
+    var equity = investment - loan;
+    var mr = rate / 100 / 12;
+    var debtService;
+    if (loan <= 0) {
+      debtService = 0;
+    } else if (repayment === "amortizing" && years > 0 && mr > 0) {
+      debtService = loan * mr / (1 - Math.pow(1 + mr, -years * 12));
+    } else {
+      debtService = loan * mr;
+    }
+    var effRent = rent * (1 - vacancyRate / 100);
+    var noi = effRent - opex;
+    var cashflow = noi - debtService;
+    return {
+      equity: equity,
+      debtService: debtService,
+      effRent: effRent,
+      noi: noi,
+      cashflow: cashflow,
+      annualCashflow: cashflow * 12,
+      cashOnCash: equity > 0 ? Math.round(cashflow * 12 / equity * 1000) / 10 : null,
+      capRate: investment > 0 ? Math.round(noi * 12 / investment * 1000) / 10 : 0,
+      dscr: debtService > 0 ? Math.round(noi / debtService * 100) / 100 : null,
+      leveraged: loan > 0
+    };
+  }
+
+  /* ---------------------------------------------------------------- 렌더러 */
+  function badgeFor(it, today) {
+    var out = [];
+    if (it.kind === "onbid") out.push('<span class="badge badge--onbid">공매</span>');
+    if (it.failedCount === 0) out.push('<span class="badge badge--new">신건</span>');
+    else out.push('<span class="badge badge--fail">' + it.failedCount + "회 유찰</span>");
+    var d = daysBetween(today || todayIso(), it.auctionDate);
+    if (d !== null && d >= 0 && d <= 7) out.push('<span class="badge badge--hot">' + (d === 0 ? "오늘" : "D-" + d) + "</span>");
+    return out.join("");
+  }
+
+  function renderItemCard(it, opts) {
+    opts = opts || {};
+    var today = opts.today || todayIso();
+    var href = "item.html?id=" + encodeURIComponent(it.id);
+    return '' +
+      '<article class="item-card">' +
+        '<a class="item-card__link" href="' + href + '">' +
+          '<div class="item-card__top">' +
+            '<span class="item-card__local">' + escapeHtml(it.region.sido + " " + it.region.sigungu) + "</span>" +
+            '<span class="badges">' + badgeFor(it, today) + "</span>" +
+          "</div>" +
+          '<h3 class="item-card__title">' + escapeHtml(it.usage) + " " + escapeHtml(it.area.building || it.area.land) + "㎡" +
+            (it.area.building && it.area.land ? '<span class="dim"> 대지 ' + it.area.land + "㎡</span>" : "") +
+          "</h3>" +
+          '<p class="item-card__addr">' + escapeHtml(it.address) + "</p>" +
+          '<div class="item-card__prices">' +
+            '<div><span class="lbl">감정가</span><b>' + fmtWon(it.appraisal) + "</b></div>" +
+            '<div><span class="lbl">최저가</span><b class="price">' + fmtWon(it.minPrice) + "</b></div>" +
+          "</div>" +
+          '<div class="rate"><span class="rate__track"><span class="rate__fill" style="width:' + Math.max(2, Math.min(100, it.minRate)) + '%"></span></span>' +
+            '<span class="rate__text">최저가율 ' + fmtPct(it.minRate) + "</span></div>" +
+          '<dl class="item-card__meta">' +
+            "<div><dt>매각기일</dt><dd>" + fmtDate(it.auctionDate) + "</dd></div>" +
+            "<div><dt>법원</dt><dd>" + escapeHtml(it.court) + "</dd></div>" +
+            "<div><dt>사건번호</dt><dd>" + escapeHtml(it.caseNo) + "</dd></div>" +
+            "<div><dt>보증금</dt><dd>" + fmtWon(it.deposit) + "</dd></div>" +
+          "</dl>" +
+        "</a>" +
+      "</article>";
+  }
+
+  function renderItemCards(items, opts) {
+    if (!items || !items.length) return '<p class="empty">조건에 맞는 물건이 없습니다. 필터를 바꿔 보세요.</p>';
+    return '<div class="cards">' + items.map(function (it) { return renderItemCard(it, opts); }).join("") + "</div>";
+  }
+
+  function renderCompactRow(it, today) {
+    var d = daysBetween(today || todayIso(), it.auctionDate);
+    var cls = d !== null && d >= 0 && d <= 7 ? " hot" : "";
+    return '<a class="crow' + cls + '" href="item.html?id=' + encodeURIComponent(it.id) + '">' +
+      '<span class="crow__date">' + fmtDateShort(it.auctionDate) + "</span>" +
+      '<span class="crow__info"><b>' + escapeHtml(it.region.sigungu + " " + it.region.dong) + "</b> " +
+        escapeHtml(it.usage) + " · " + escapeHtml(it.court) + "</span>" +
+      '<span class="crow__price">' + fmtWon(it.minPrice) + "</span>" +
+      "</a>";
+  }
+
+  function renderStats(s, today) {
+    return '<div class="stats">' +
+      '<div class="stat"><b>' + fmtNum(s.total) + "</b><span>진행 물건</span></div>" +
+      '<div class="stat"><b>' + fmtNum(s.week) + "</b><span>7일 내 매각기일</span></div>" +
+      '<div class="stat"><b>' + fmtPct(s.avgRate) + "</b><span>평균 최저가율</span></div>" +
+      '<div class="stat"><b>' + fmtNum(s.newCount) + "</b><span>신건</span></div>" +
+      "</div>";
+  }
+
+  function renderCalendar(cal, opts) {
+    opts = opts || {};
+    var counts = cal.counts;
+    var dow = ["일", "월", "화", "수", "목", "금", "토"].map(function (w, i) {
+      return '<div class="cal__dow' + (i === 0 ? " sun" : i === 6 ? " sat" : "") + '">' + w + "</div>";
+    }).join("");
+    var cells = cal.weeks.map(function (week) {
+      return week.map(function (c) {
+        var max = opts.max || 3;
+        var lvl = c.count === 0 ? 0 : c.count >= max ? 3 : c.count >= max - 1 ? 2 : 1;
+        return '<button type="button" class="cal__day' + (c.inMonth ? "" : " out") + (c.count ? " has" : "") + '" data-date="' + c.iso + '" data-count="' + c.count + '">' +
+          '<span class="cal__num">' + c.day + "</span>" +
+          (c.count ? '<span class="cal__count lvl' + lvl + '">' + c.count + "</span>" : "") +
+          "</button>";
+      }).join("");
+    }).join("");
+    return '<div class="cal__head">' + dow + "</div><div class=\"cal__grid\">" + cells + "</div>";
+  }
+
+  function renderBars(rows, opts) {
+    opts = opts || {};
+    var max = 0;
+    rows.forEach(function (r) { if (r.count > max) max = r.count; });
+    return '<ul class="bars">' + rows.map(function (r) {
+      var pct = max ? Math.max(4, Math.round(r.count / max * 100)) : 0;
+      var label = opts.href ? '<a href="' + opts.href + "?sido=" + encodeURIComponent(r.key) + '">' + escapeHtml(r.key) + "</a>" : escapeHtml(r.key);
+      return '<li class="bar-row"><span class="bar-row__label">' + label + "</span>" +
+        '<span class="bar-track"><span class="bar-fill" style="width:' + pct + '%"></span></span>' +
+        '<span class="bar-row__value"><b>' + fmtNum(r.count) + "</b>건 <em>" + fmtPct(r.avgRate) + "</em></span></li>";
+    }).join("") + "</ul>";
+  }
+
+  function renderCourtTable(rows) {
+    return '<div class="table-wrap"><table class="table"><thead><tr><th>법원</th><th>진행</th><th>평균 최저가율</th><th>유찰 진행</th><th>최저가 합계</th><th>다음 매각기일</th></tr></thead><tbody>' +
+      rows.map(function (r) {
+        return "<tr>" +
+          '<th scope="row"><a href="search.html?court=' + encodeURIComponent(r.key) + '">' + escapeHtml(r.key) + "</a></th>" +
+          "<td>" + fmtNum(r.count) + "건</td>" +
+          "<td>" + fmtPct(r.avgRate) + "</td>" +
+          "<td>" + fmtNum(r.failed) + "건</td>" +
+          "<td>" + fmtWon(r.sum) + "</td>" +
+          "<td>" + fmtDate(r.nextDate) + "</td>" +
+          "</tr>";
+      }).join("") + "</tbody></table></div>";
+  }
+
+  function rightsRows(it) {
+    var r = it.rights || {};
+    return {
+      baseRight: r.baseRight || "-",
+      malsoDate: r.malsoDate || "-",
+      summary: r.summary || "",
+      accepted: r.accepted || [],
+      tenants: r.tenants || [],
+      registry: r.registry || [],
+      points: r.points || []
+    };
+  }
+
+  function renderRights(it) {
+    var r = rightsRows(it);
+    var acceptedTotal = r.accepted.reduce(function (s, a) { return s + (a.amount || 0); }, 0);
+    var tenantHtml = r.tenants.length ? r.tenants.map(function (t) {
+      return '<li class="tenant"><div class="tenant__head"><b>' + escapeHtml(t.name) + "</b>" +
+        '<span class="tag ' + (t.power.indexOf("없음") >= 0 ? "tag--ok" : "tag--warn") + '">' + escapeHtml(t.power) + "</span></div>" +
+        '<p class="tenant__line">보증금 ' + fmtWon(t.deposit) + " · 전입 " + fmtDate(t.moveIn) + "</p>" +
+        '<p class="tenant__note">' + escapeHtml(t.note) + "</p></li>";
+    }).join("") : '<li class="tenant tenant--none">전입세대·임차인 없음(공실) — 명도 부담이 없습니다.</li>';
+
+    var acceptedHtml = r.accepted.length
+      ? '<ul class="accepted">' + r.accepted.map(function (a) {
+          return "<li><b>" + escapeHtml(a.type) + "</b> " + fmtWon(a.amount) + '<span class="dim"> ' + escapeHtml(a.detail || "") + "</span></li>";
+        }).join("") + "</ul>"
+      : '<p class="ok-line">낙찰자가 인수하는 권리가 없습니다.</p>';
+
+    return '<div class="rights">' +
+      '<div class="rights__base"><span class="lbl">말소기준권리</span><b>' + escapeHtml(r.baseRight) + "</b>" +
+        '<span class="dim">기준일 ' + fmtDate(r.malsoDate) + "</span></div>" +
+      '<p class="rights__summary">' + escapeHtml(r.summary) + "</p>" +
+      '<h3 class="h3">인수되는 권리' + (acceptedTotal ? ' <span class="dim">(합계 ' + fmtWon(acceptedTotal) + ")</span>" : "") + "</h3>" + acceptedHtml +
+      '<h3 class="h3">임차인·점유 현황</h3><ul class="tenants">' + tenantHtml + "</ul>" +
+      '<h3 class="h3">등기부 요약</h3><div class="table-wrap"><table class="table table--sm"><thead><tr><th>접수일</th><th>권리</th><th>내용</th></tr></thead><tbody>' +
+        r.registry.map(function (g) {
+          return "<tr><td>" + escapeHtml(g.date) + "</td><td>" + escapeHtml(g.type) + "</td><td>" + escapeHtml(g.detail) + "</td></tr>";
+        }).join("") + "</tbody></table></div>" +
+      '<h3 class="h3">입찰 전 체크포인트</h3><ul class="checks">' + r.points.map(function (p) { return "<li>" + escapeHtml(p) + "</li>"; }).join("") + "</ul>" +
+      "</div>";
+  }
+
+  function renderMarket(it) {
+    var m = it.market || { comps: [], note: "" };
+    var rows = (m.comps || []).map(function (c) {
+      return "<tr><td>" + escapeHtml(c.name) + "</td><td>" + escapeHtml(c.area) + "㎡</td><td>" + fmtWon(c.price) + "</td><td>" + escapeHtml(c.when || c.date || "") + "</td><td>" + escapeHtml(c.gap || "") + "</td></tr>";
+    }).join("");
+    return '<div class="market">' +
+      '<div class="table-wrap"><table class="table table--sm"><thead><tr><th>비교 물건</th><th>면적</th><th>거래가</th><th>시점</th><th>대비</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
+      '<p class="small mt-8">' + escapeHtml(m.note) + "</p>" +
+      '<p class="small dim">※ 비교 시세는 참고용 예시입니다. 국토교통부 실거래가 공개시스템에서 직접 확인하세요.</p>' +
+      "</div>";
+  }
+
+  function renderDistributionMini(it) {
+    var rent = it.rent || { monthly: 0, vacancy: 0 };
+    if (!rent.monthly) return '<p class="small">임대 수익이 없는 물건입니다(나대지 등).</p>';
+    var inv = it.minPrice * 1.05;
+    var y = calcLoan({ investment: inv, loan: inv * 0.6, rate: 4.6, monthlyRent: rent.monthly, vacancyRate: (rent.vacancy || 0) * 100, monthlyOpex: rent.monthly * 0.12 });
+    return '<div class="mini-kv">' +
+      '<div><span>월 임대료</span><b>' + fmtWon(rent.monthly) + "</b></div>" +
+      '<div><span>공실 반영</span><b>' + fmtWon(y.effRent) + "</b></div>" +
+      '<div><span>월 이자(대출 60%)</span><b>' + fmtWon(y.debtService) + "</b></div>" +
+      '<div><span>월 현금흐름</span><b class="' + (y.cashflow >= 0 ? "pos" : "neg") + '">' + fmtWon(y.cashflow) + "</b></div>" +
+      '<div><span>자기자본 수익률</span><b>' + (y.cashOnCash === null ? "-" : fmtPct(y.cashOnCash)) + "</b></div>" +
+      "</div>";
+  }
+
+  function renderGateLock(q, opts) {
+    opts = opts || {};
+    return '<div class="gate-lock">' +
+      '<div class="gate-lock__icon" aria-hidden="true">🔒</div>' +
+      "<h3>오늘 열람 한도를 다 썼습니다</h3>" +
+      '<p>권리분석·실거래 비교·배당 분석은 열람 게이트 안에 있습니다. ' +
+        (q.member ? "체류시간 보상을 더 받으면 바로 열립니다." : "카카오로 로그인하면 기본 6건으로 늘어납니다.") + "</p>" +
+      '<div class="gate-lock__stats">' +
+        "<span>오늘 사용 <b>" + q.used + "건</b></span>" +
+        "<span>한도 <b>" + q.limit + "건</b> / 최대 " + q.cap + "건</span>" +
+      "</div>" +
+      (q.member
+        ? (q.limit >= q.cap
+            ? '<p class="gate-lock__cap">오늘 한도 ' + q.cap + "건을 모두 채웠습니다. 내일 0시에 다시 채워집니다.</p>"
+            : '<p class="small">60초·180초·300초 체류할 때마다 +3건(최대 ' + q.cap + '건)이 열립니다.</p>')
+        : '<button type="button" class="btn btn-kakao" data-login>카카오로 로그인하고 6건 열람하기</button>') +
+      '<p class="small dim">열람 한도는 매일 0시(한국시간)에 초기화됩니다.</p>' +
+      "</div>";
+  }
+
+  function renderStayBar(q, seconds, cfg) {
+    var cap = q.cap, limit = q.limit;
+    var pct = Math.min(100, Math.round(limit / cap * 100));
+    var nextSec = q.nextMilestone;
+    var remain = nextSec === null ? 0 : Math.max(0, nextSec - seconds);
+    var label;
+    if (q.member) {
+      if (q.nextMilestone === null) label = "오늘 추가 해금 완료 · " + limit + "/" + cap + "건";
+      else label = "체류 " + remain + "초 더 → +" + (cfg && cfg.rewardPerMilestone !== undefined ? cfg.rewardPerMilestone : 3) + "건 (" + limit + "/" + cap + ")";
+    } else {
+      label = "로그인하면 기본 6건 + 체류 보상 최대 " + cap + "건";
+    }
+    var reached = q.member && q.limit >= cap;
+    return '<div class="stay-bar__inner">' +
+      '<div class="stay-bar__meter"><div class="stay-bar__fill" style="width:' + pct + '%"></div>' +
+        '<span class="stay-bar__count">' + q.remaining + "건 남음</span></div>" +
+      '<div class="stay-bar__text"><span class="stay-bar__label">' + escapeHtml(label) + "</span>" +
+        '<span class="stay-bar__sub">' + (q.member ? "오늘 " + q.used + "건 열람 · 한도 " + limit + "건" : "비로그인 하루 " + q.base + "건") + "</span></div>" +
+      (reached ? '<span class="stay-bar__cap">' + cap + "/" + cap + " 최대치 달성</span>" : "") +
+      (q.member ? "" : '<button type="button" class="btn btn-kakao btn-sm" data-login>카카오 로그인</button>') +
+      "</div>";
+  }
+
+  function renderDetail(it, opts) {
+    opts = opts || {};
+    var r = rightsRows(it);
+    var acceptedTotal = r.accepted.reduce(function (s, a) { return s + (a.amount || 0); }, 0);
+    var head = '<div class="detail-head">' +
+      '<div class="detail-head__nav"><a href="search.html">물건 검색</a> <span aria-hidden="true">›</span> <span>' + escapeHtml(it.region.sido + " " + it.region.sigungu) + "</span></div>" +
+      '<div class="badges">' + badgeFor(it, opts.today) + '<span class="badge badge--kind">' + escapeHtml(it.kind === "onbid" ? "온비드 공매" : "법원경매") + "</span></div>" +
+      "<h1>" + escapeHtml(it.region.sigungu) + " " + escapeHtml(it.usage) + " " + (it.area.building || it.area.land) + "㎡</h1>" +
+      '<p class="detail-head__addr">' + escapeHtml(it.address) + "</p>" +
+      '<div class="detail-head__price">' +
+        '<div><span class="lbl">감정가</span><b>' + fmtWon(it.appraisal) + "</b></div>" +
+        '<div><span class="lbl">최저가</span><b class="price">' + fmtWon(it.minPrice) + "</b></div>" +
+        '<div><span class="lbl">최저가율</span><b>' + fmtPct(it.minRate) + "</b></div>" +
+        '<div><span class="lbl">매각기일</span><b>' + fmtDate(it.auctionDate) + " " + escapeHtml(it.auctionTime || "") + "</b></div>" +
+      "</div></div>";
+
+    var facts = '<div class="panel"><h2 class="h2">물건 기본정보</h2>' +
+      '<div class="table-wrap"><table class="table table--kv"><tbody>' +
+        ["법원|" + it.court, "사건번호|" + it.caseNo, "접수일|" + fmtDate(it.filedAt), "용도|" + it.usage,
+         "면적|" + (it.area.building ? "건물 " + it.area.building + "㎡" : "") + (it.area.land ? " 대지 " + it.area.land + "㎡" : ""),
+         "감정가|" + fmtWon(it.appraisal), "최저가|" + fmtWon(it.minPrice) + " (" + fmtPct(it.minRate) + ")",
+         "유찰 횟수|" + it.failedCount + "회", "매각기일|" + fmtDate(it.auctionDate) + " " + (it.auctionTime || ""),
+         "법정|" + (it.courtRoom || "-"), "입찰보증금|" + fmtWon(it.deposit) + " (최저가의 10%)",
+         "소유자|" + it.owner, "채권자|" + it.creditor
+        ].map(function (row) {
+          var p = row.split("|");
+          return '<tr><th scope="row">' + escapeHtml(p[0]) + "</th><td>" + escapeHtml(p[1]) + "</td></tr>";
+        }).join("") +
+      "</tbody></table></div></div>";
+
+    var summary = '<div class="panel">' +
+      '<div class="panel__head"><h2 class="h2">권리분석 요약</h2><span class="tag">말소기준권리 ' + fmtDate(r.malsoDate) + "</span></div>" +
+      '<div class="rights">' +
+        '<div class="rights__base"><span class="lbl">말소기준권리</span><b>' + escapeHtml(r.baseRight) + "</b></div>" +
+        '<p class="rights__summary">' + escapeHtml(r.summary) + "</p>" +
+      "</div>" +
+      '<div class="kv-grid">' +
+        '<div><span>인수되는 권리</span><b>' + (r.accepted.length ? fmtWon(acceptedTotal) : "없음") + "</b></div>" +
+        '<div><span>임차인</span><b>' + (r.tenants.length ? r.tenants.length + "명" : "없음") + "</b></div>" +
+        '<div><span>명도 난이도</span><b>' + escapeHtml(evictionLevel(it)) + "</b></div>" +
+        '<div><span>예상 임대료</span><b>' + ((it.rent && it.rent.monthly) ? fmtWon(it.rent.monthly) + "/월" : "-") + "</b></div>" +
+      "</div></div>";
+
+    var gated = '<div class="panel panel--gated" id="gated-panel">' + (opts.allowed
+      ? renderRights(it) + '<h2 class="h2 mt-24">실거래 비교</h2>' + renderMarket(it) +
+        '<h2 class="h2 mt-24">임대 수익 시뮬레이션 <span class="dim">(대출 60%·금리 4.6% 가정)</span></h2>' + renderDistributionMini(it)
+      : renderGateLock(opts.quota || computeQuota({}, {}), {})) + "</div>";
+
+    return { head: head, facts: facts, summary: summary, gated: gated };
+  }
+
+  function evictionLevel(it) {
+    var t = (it.tags || []).join(" ");
+    if (t.indexOf("명도 난이도 높음") >= 0) return "높음(소유자 점유)";
+    if (t.indexOf("인수 권리") >= 0) return "보통(임차인 협의)";
+    if (it.rights && it.rights.tenants && it.rights.tenants.length) return "보통(배당 후 이사)";
+    return "낮음(공실)";
+  }
+
+  return {
+    WEEKDAYS: WEEKDAYS,
+    comma: comma,
+    fmtWon: fmtWon,
+    fmtWonShort: fmtWonShort,
+    fmtPct: fmtPct,
+    fmtNum: fmtNum,
+    isoDate: isoDate,
+    parseIso: parseIso,
+    todayIso: todayIso,
+    addDays: addDays,
+    weekday: weekday,
+    fmtDate: fmtDate,
+    fmtDateShort: fmtDateShort,
+    daysBetween: daysBetween,
+    dday: dday,
+    escapeHtml: escapeHtml,
+    filterItems: filterItems,
+    sortItems: sortItems,
+    SORTS: SORTS,
+    groupBy: groupBy,
+    avg: avg,
+    stats: stats,
+    calendar: calendar,
+    shiftMonth: shiftMonth,
+    computeQuota: computeQuota,
+    reachedMilestones: reachedMilestones,
+    toNum: toNum,
+    calcBid: calcBid,
+    calcMaxBid: calcMaxBid,
+    calcDist: calcDist,
+    calcLoan: calcLoan,
+    badgeFor: badgeFor,
+    renderItemCard: renderItemCard,
+    renderItemCards: renderItemCards,
+    renderCompactRow: renderCompactRow,
+    renderStats: renderStats,
+    renderCalendar: renderCalendar,
+    renderBars: renderBars,
+    renderCourtTable: renderCourtTable,
+    renderRights: renderRights,
+    renderMarket: renderMarket,
+    renderDistributionMini: renderDistributionMini,
+    renderGateLock: renderGateLock,
+    renderStayBar: renderStayBar,
+    renderDetail: renderDetail,
+    evictionLevel: evictionLevel
+  };
+});
