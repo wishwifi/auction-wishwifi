@@ -368,7 +368,7 @@ def gate_ctx(seed, admin=False):
     ctx.set_time_limit(20)
     pre = FAKE_DOM + "\nlocalStorage.setItem('auction.gate.demo.v1', %s);\n" % json.dumps(json.dumps(seed))
     if admin:
-        pre += "localStorage.setItem('auction.admin.demo.v1', '1');\n"
+        pre += "localStorage.setItem('auction.admin.local.v1', '1');\n"
     ctx.eval(pre + GATE_CONFIG + read("assets/core.js") + "\n" + read("assets/gate.js"))
     return ctx
 
@@ -520,24 +520,33 @@ def check_gate():
     except Exception as e:  # noqa: BLE001
         bad("관리자 무제한 열람", str(e)[:300])
 
-    # --- 데모 '관리자 데모' 버튼 전환/해제
+    # --- 헤더에 데모 표기·관리자 전환 버튼이 없어야 한다(관리자는 DB role 전용)
     try:
-        ctx = gate_ctx({"day": today, "member": False, "nickname": "", "used": [], "claimed": []})
-        before = json.loads(ctx.eval("JSON.stringify(AuctionGate.quota())"))
-        ctx.eval("__click('data-admin-toggle')")
-        after = json.loads(ctx.eval("JSON.stringify(AuctionGate.quota())"))
-        ctx.eval("__click('data-admin-toggle')")
-        again = json.loads(ctx.eval("JSON.stringify(AuctionGate.quota())"))
-        if before.get("admin") is not False or before.get("limit") != 3:
-            bad("관리자 데모 전환", "시작 상태 " + json.dumps(before, ensure_ascii=False)[:200])
-        elif after.get("admin") is not True or after.get("limit") is not None:
-            bad("관리자 데모 전환", "켠 뒤 " + json.dumps(after, ensure_ascii=False)[:200])
-        elif again.get("admin") is not False or again.get("limit") != 3:
-            bad("관리자 데모 해제", json.dumps(again, ensure_ascii=False)[:200])
+        for admin_seed in (False, True):
+            ctx = gate_ctx({"day": today, "member": False, "nickname": "", "used": [], "claimed": []}, admin=admin_seed)
+            header = ctx.eval("__els['auth-slot'] ? __els['auth-slot'].innerHTML : ''")
+            leaks = [w for w in ("데모", "data-admin-toggle", "mode-chip") if w in header]
+            if leaks:
+                bad("데모 UI 잔존", "헤더에 " + ", ".join(leaks) + " / " + header[:200])
+                break
         else:
-            ok("데모 '관리자 데모' 버튼으로 전환·해제 (일반 3건으로 복귀)")
+            ok("헤더에 데모 칩·관리자 데모 버튼 없음")
     except Exception as e:  # noqa: BLE001
-        bad("관리자 데모 전환", str(e)[:300])
+        bad("데모 UI 잔존", str(e)[:300])
+
+    # --- 현장(화면)에서는 관리자로 바뀌지 않는다: 기본 설정(config.js)에서 demoAdmin 은 꺼져 있다
+    try:
+        cfg_src = read("config.js")
+        if re.search(r"demoAdmin\s*:\s*true", cfg_src):
+            bad("config.demoAdmin", "화면 밖 로컬 시험 경로가 켜져 있음")
+        else:
+            ok("config.demoAdmin=false (관리자 판정은 DB role='admin' 전용)")
+        if "관리자 데모" in read("assets/gate.js"):
+            bad("gate.js 관리자 데모 문구", "화면 문구가 남아 있음")
+        else:
+            ok("gate.js 에 '관리자 데모' 화면 문구 없음")
+    except Exception as e:  # noqa: BLE001
+        bad("관리자 데모 문구", str(e)[:300])
 
 
 def check_page_init():

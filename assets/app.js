@@ -43,10 +43,8 @@
     var el = $("data-note");
     if (!el) return;
     if (state.meta.source === "sample") {
-      el.innerHTML = '<div class="banner banner--sample">' +
-        '<b>예시 데이터로 동작 중입니다.</b> ' +
-        '<span>' + C.escapeHtml(state.meta.notice || "실제 입찰 전 법원경매정보·온비드에서 사건번호로 확인하세요.") + "</span>" +
-        "</div>";
+      el.innerHTML = '<p class="data-note"><span class="data-note__dot" aria-hidden="true"></span>' +
+        '<span>지금 보이는 물건은 사이트 동작 확인용 예시입니다. 실제 입찰 전 법원경매정보·온비드에서 사건번호로 확인하세요.</span></p>';
       el.hidden = false;
     } else if (state.meta.updatedAt) {
       el.innerHTML = '<div class="banner banner--info">데이터 기준 ' + C.fmtDate(state.meta.updatedAt.slice(0, 10)) +

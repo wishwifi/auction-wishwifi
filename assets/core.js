@@ -725,7 +725,7 @@
       if (q.nextMilestone === null) label = "오늘 추가 해금 완료 · " + limit + "/" + cap + "건";
       else label = "체류 " + remain + "초 더 → +" + (cfg && cfg.rewardPerMilestone !== undefined ? cfg.rewardPerMilestone : 3) + "건 (" + limit + "/" + cap + ")";
     } else {
-      label = "로그인하면 기본 6건 + 체류 보상 최대 " + cap + "건";
+      label = "카카오 로그인으로 더 보기";
     }
     var reached = q.member && q.limit >= cap;
     return '<div class="stay-bar__inner">' +

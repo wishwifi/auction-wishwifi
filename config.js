@@ -22,7 +22,7 @@ window.AUCTION_CONFIG = {
   },
 
   /* --- Supabase ---------------------------------------------------------
-     비워 두면 "로컬 데모 모드"로 동작합니다. (기기 localStorage 저장)
+     비워 두면 열람 기록을 이 기기(localStorage)에만 저장하는 로컬 모드로 동작합니다.
      supabase/schema.sql 을 실행한 뒤 아래 두 값을 채우면
      카카오 로그인 + profiles / stay_rewards / view_logs 가 실제로 동작합니다. */
   supabase: {
@@ -42,22 +42,21 @@ window.AUCTION_CONFIG = {
     rewardPerMilestone: 3,
     /* 체류시간은 화면이 보이는 동안만 셉니다. */
     countOnlyWhenVisible: true,
-    /* 데모 모드에서 로그인 버튼을 누르면 바로 회원 상태로 전환할지 */
+    /* 카카오 로그인 없이 로컬에서 바로 회원 상태로 전환할지 (로컬 모드 전용) */
     demoAutoMember: true
   },
 
   /* --- 관리자(무제한 열람) ------------------------------------------------
      adminEmails 는 "누가 관리자인지"를 사람이 알아보기 위한 기록용 목록입니다.
-     실제 권한 판정은 두 가지 경우로만 합니다.
-       · Supabase 연결 시 : 오직 DB `profiles.role = 'admin'` (서버 RPC 검증)
-       · 데모 모드        : 아래 demoAdmin 허용 + 화면의 '관리자 데모' 버튼
-     즉, 이 목록에 이메일을 적었다고 해서 실서비스에서 관리자가 되지는 않습니다.
+     실제 권한 판정은 오직 DB `profiles.role = 'admin'` (서버 RPC 검증) 으로만 합니다.
+     즉, 이 목록에 이메일을 적었다고 해서 관리자가 되지 않습니다.
      (클라이언트 값은 얼마든지 위조될 수 있으므로 서버 검증이 유일한 기준입니다.) */
   adminEmails: ["official.needpress@gmail.com", "youarevoters@gmail.com"],
 
   admin: {
-    /* 데모 모드(Supabase 미연결)에서 관리자 화면을 시험할 수 있게 허용 */
-    demoAdmin: true,
+    /* 화면에는 관리자 전환 버튼을 두지 않습니다.
+       개발 중 로컬에서만 관리자 화면을 볼 때 true 로 바꿔 사용합니다(기본 꺼짐). */
+    demoAdmin: false,
     /* 관리자 배지 문구 */
     label: "관리자 · 무제한 열람"
   },

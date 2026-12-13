@@ -5,10 +5,11 @@
    · 카카오 로그인: 기본 6건 + 체류 60/180/300초마다 +3건
    · 어떤 경우에도 하루 최대 15건(MAX_DAILY_VIEWS)을 넘지 않습니다.
    · 관리자(profiles.role = 'admin'): 한도·차감 없이 무제한 열람
-       - Supabase 연결 시: 서버 gate_status/gate_view 가 내려준 is_admin 으로만 판정
+       - 서버 gate_status/gate_view 가 내려준 is_admin 으로만 판정한다.
          (config 의 adminEmails 는 기록용. 클라이언트 값은 권한이 되지 못한다.)
-       - 데모 모드: config.admin.demoAdmin 이 true 일 때 '관리자 데모' 버튼으로 시험
-   · Supabase URL/Key 가 config.js 에 없으면 "로컬 데모 모드"(기기 저장)로 동작.
+       - 화면에는 관리자 전환 UI 를 두지 않는다. config.admin.demoAdmin 을 true 로 켜고
+         개발자가 직접 localStorage 에 플래그를 넣은 경우에만 로컬 시험이 된다(기본 꺼짐).
+   · Supabase URL/Key 가 config.js 에 없으면 열람 기록을 이 기기에만 저장하는 로컬 모드로 동작.
    ========================================================================= */
 (function () {
   "use strict";
@@ -26,7 +27,7 @@
   var KEY_DEVICE = "auction.device.v1";
   var KEY_DEMO = "auction.gate.demo.v1";
   var KEY_STAY = "auction.stay.v1";
-  var KEY_ADMIN = "auction.admin.demo.v1";
+  var KEY_ADMIN = "auction.admin.local.v1";
 
   var ls = (function () {
     try {
@@ -126,7 +127,7 @@
     } catch (e) { /* 구형 브라우저 */ }
   }
 
-  /* ------------------------------------------------------------ 데모 저장소 */
+  /* ------------------------------------------------------------ 로컬 저장소 */
   function demoLoad() {
     var d = readJson(KEY_DEMO, null);
     var today = C.todayIso();
@@ -143,18 +144,18 @@
     writeJson(KEY_DEMO, d);
   }
 
-  /** 데모 모드에서만, 그리고 config 에서 허용했을 때만 관리자 시험 가능 */
-  function demoAdminOn() {
+  /** 화면에 노출되지 않는 로컬 시험 경로. config 에서 허용했을 때만 동작한다(기본 꺼짐). */
+  function localAdminOn() {
     return mode === "demo" && ADMIN_DEMO && ls.getItem(KEY_ADMIN) === "1";
   }
 
   function syncFromDemo() {
     var d = demoLoad();
-    state.admin = demoAdminOn();
+    state.admin = localAdminOn();
     state.member = !!d.member || state.admin;
     state.nickname = state.admin
-      ? "관리자(데모)"
-      : (d.nickname || (d.member ? "카카오 사용자(데모)" : ""));
+      ? ADMIN_LABEL
+      : (d.nickname || (d.member ? "카카오 사용자" : ""));
     state.used = d.used.length;
     state.claimed = d.claimed.slice();
     state.serverLimit = null;
@@ -289,54 +290,18 @@
   }
 
   /* ------------------------------------------------------------ UI */
-  function paintDemoBanner() {
-    if (state.mode !== "demo") return;
-    if (ls.getItem("auction.demoDismiss") === "1") return;
-    var existing = document.getElementById("demo-banner");
-    if (existing) {
-      var btn = existing.querySelector ? existing.querySelector("[data-admin-toggle]") : null;
-      if (btn) btn.textContent = state.admin ? "관리자 데모 끄기" : "관리자 데모 켜기";
-      existing.classList.toggle("banner--admin", !!state.admin);
-      return;
-    }
-    var host = document.querySelector(".wrap") || document.getElementById("main");
-    if (!host || !host.insertBefore) return;
-    var div = document.createElement("div");
-    div.id = "demo-banner";
-    div.className = "banner banner--demo";
-    div.innerHTML = '<b>데모 모드</b> <span>Supabase URL·Key가 아직 없어 열람 기록이 이 브라우저에만 저장됩니다. ' +
-      "카카오 로그인 버튼을 누르면 데모 회원으로 전환되어 6건 + 체류 보상을 그대로 시험할 수 있습니다." +
-      (ADMIN_DEMO ? " 관리자 화면은 '관리자 데모' 버튼으로 바로 확인할 수 있습니다." : "") + "</span>" +
-      (ADMIN_DEMO ? '<button type="button" class="btn btn-ghost btn-sm" data-admin-toggle>' +
-        (state.admin ? "관리자 데모 끄기" : "관리자 데모 켜기") + "</button>" : "") +
-      '<button type="button" class="banner__close" aria-label="안내 닫기">✕</button>';
-    host.insertBefore(div, host.firstChild);
-    var close = div.querySelector(".banner__close");
-    if (close) close.addEventListener("click", function () {
-      div.parentNode.removeChild(div);
-      ls.setItem("auction.demoDismiss", "1");
-    });
-  }
-
   function paintAuth() {
     var slot = document.getElementById("auth-slot");
     if (!slot) return;
     var html;
     if (state.member) {
       html = '<span class="who' + (state.admin ? " who--admin" : "") + '" title="' +
-        C.escapeHtml(state.admin ? ADMIN_LABEL : (state.mode === "demo" ? "데모 로그인" : "카카오 로그인")) + '">' +
+        C.escapeHtml(state.admin ? ADMIN_LABEL : "카카오 로그인") + '">' +
         '<span class="who__dot" aria-hidden="true"></span>' + C.escapeHtml(state.nickname) + "</span>" +
         (state.admin ? '<span class="admin-chip">' + C.escapeHtml(ADMIN_LABEL) + "</span>" : "") +
         '<button type="button" class="btn btn-ghost btn-sm" data-logout>로그아웃</button>';
     } else {
       html = '<button type="button" class="btn btn-kakao btn-sm" data-login>카카오 로그인</button>';
-    }
-    if (state.mode === "demo") {
-      html += '<span class="mode-chip" title="Supabase 설정 전에는 이 기기에만 저장됩니다">데모</span>';
-      if (ADMIN_DEMO) {
-        html += '<button type="button" class="btn btn-ghost btn-sm" data-admin-toggle title="데모 모드에서만 동작하는 관리자 화면 시험">' +
-          (state.admin ? "관리자 해제" : "관리자 데모") + "</button>";
-      }
     }
     slot.innerHTML = html;
   }
@@ -362,14 +327,13 @@
   function paint() {
     paintAuth();
     paintStay();
-    paintDemoBanner();
   }
 
   function onLoginClick() {
     if (!configured) {
       var d = demoLoad();
       d.member = true;
-      d.nickname = "카카오 사용자(데모)";
+      d.nickname = "카카오 사용자";
       demoSave(d);
       syncFromDemo();
       emit();
@@ -401,21 +365,11 @@
     });
   }
 
-  /** 데모 전용 관리자 전환. 실서비스(Supabase)에서는 아무 일도 하지 않는다. */
-  function onAdminToggle() {
-    if (state.mode !== "demo" || !ADMIN_DEMO) return;
-    ls.setItem(KEY_ADMIN, state.admin ? "0" : "1");
-    syncFromDemo();
-    emit();
-    paint();
-  }
-
   document.addEventListener("click", function (ev) {
     var t = ev.target;
     while (t && t !== document) {
       if (t.hasAttribute && t.hasAttribute("data-login")) { ev.preventDefault(); onLoginClick(); return; }
       if (t.hasAttribute && t.hasAttribute("data-logout")) { ev.preventDefault(); onLogoutClick(); return; }
-      if (t.hasAttribute && t.hasAttribute("data-admin-toggle")) { ev.preventDefault(); onAdminToggle(); return; }
       t = t.parentNode;
     }
   });
@@ -496,7 +450,7 @@
           } catch (e) { /* 구버전 클라이언트 */ }
         })
         .catch(function () {
-          // Supabase 가 설정돼 있어도 통신이 안 되면 데모 저장소로 계속 쓸 수 있게 한다.
+          // Supabase 가 설정돼 있어도 통신이 안 되면 로컬 저장소로 계속 쓸 수 있게 한다.
           syncFromDemo();
           emit();
           paint();

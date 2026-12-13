@@ -1,5 +1,5 @@
 /* 경매온 서비스 워커 — 오프라인에서도 마지막으로 본 화면을 보여 줍니다. */
-var CACHE = "auction-v20261214b";
+var CACHE = "auction-v20261214c";
 var ASSETS = [
   "./",
   "index.html",
