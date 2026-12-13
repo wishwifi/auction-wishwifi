@@ -274,9 +274,22 @@
   }
 
   /* ---------------------------------------------------------------- 열람 게이트 */
+  /** 관리자 배지 문구 */
+  var ADMIN_LABEL = "관리자 · 무제한 열람";
+
+  function adminLabel(cfg) {
+    cfg = cfg || {};
+    if (cfg.adminLabel) return cfg.adminLabel;
+    if (cfg.admin && cfg.admin.label) return cfg.admin.label;
+    return ADMIN_LABEL;
+  }
+
   /**
-   * cfg: {guestDailyViews, memberDailyViews, maxDailyViews, milestones, rewardPerMilestone}
-   * st : {member:bool, used:int, claimed:[sec,...]}
+   * cfg: {guestDailyViews, memberDailyViews, maxDailyViews, milestones, rewardPerMilestone, adminLabel}
+   * st : {member:bool, admin:bool, used:int, claimed:[sec,...]}
+   *
+   * st.admin === true 이면 관리자 무제한: limit·remaining 은 null(제한 없음).
+   * 숫자 한도가 필요한 코드는 반드시 q.admin 을 먼저 확인해야 합니다.
    */
   function computeQuota(cfg, st) {
     cfg = cfg || {};
@@ -287,11 +300,34 @@
     var milestones = cfg.milestones || [60, 180, 300];
     var reward = cfg.rewardPerMilestone === undefined ? 3 : cfg.rewardPerMilestone;
     var member = !!st.member;
+    var admin = !!st.admin;
     var claimed = st.claimed || [];
+    var used = Math.max(0, st.used || 0);
+    if (admin) {
+      return {
+        admin: true,
+        unlimited: true,
+        member: true,
+        base: memberBase,
+        bonusRaw: 0,
+        bonus: 0,
+        limit: null,
+        cap: null,
+        hardCap: cap,
+        used: used,
+        viewUsed: used,
+        remaining: null,
+        capReached: false,
+        maxReached: false,
+        nextMilestone: null,
+        claimed: claimed.slice(),
+        milestones: milestones.slice(),
+        label: adminLabel(cfg)
+      };
+    }
     var bonusRaw = member ? claimed.length * reward : 0;
     var base = member ? memberBase : guest;
     var limit = Math.min(cap, base + bonusRaw);
-    var used = Math.max(0, st.used || 0);
     var remaining = Math.max(0, limit - used);
     var next = null;
     var i;
@@ -299,6 +335,8 @@
       if (claimed.indexOf(milestones[i]) === -1) { next = milestones[i]; break; }
     }
     return {
+      admin: false,
+      unlimited: false,
       member: member,
       base: base,
       bonusRaw: bonusRaw,
@@ -642,6 +680,14 @@
 
   function renderGateLock(q, opts) {
     opts = opts || {};
+    if (q && q.admin) {
+      return '<div class="gate-lock gate-lock--admin">' +
+        '<div class="gate-lock__icon" aria-hidden="true">🔓</div>' +
+        "<h3>" + escapeHtml(adminLabel(opts)) + "</h3>" +
+        '<p>관리자 계정은 오늘 열람 한도와 열람 횟수 차감 없이 모든 권리분석을 볼 수 있습니다.</p>' +
+        '<div class="gate-lock__stats"><span>오늘 확인 <b>' + q.used + "건</b></span><span>한도 <b>없음</b></span></div>" +
+        "</div>";
+    }
     return '<div class="gate-lock">' +
       '<div class="gate-lock__icon" aria-hidden="true">🔒</div>' +
       "<h3>오늘 열람 한도를 다 썼습니다</h3>" +
@@ -661,6 +707,15 @@
   }
 
   function renderStayBar(q, seconds, cfg) {
+    if (q && q.admin) {
+      return '<div class="stay-bar__inner stay-bar__inner--admin">' +
+        '<div class="stay-bar__meter stay-bar__meter--admin"><div class="stay-bar__fill" style="width:100%"></div>' +
+          '<span class="stay-bar__count">무제한</span></div>' +
+        '<div class="stay-bar__text"><span class="stay-bar__label">' + escapeHtml(adminLabel(cfg)) + "</span>" +
+          '<span class="stay-bar__sub">오늘 ' + q.used + "건 열람 · 잔여 한도 없음</span></div>" +
+        '<span class="stay-bar__cap stay-bar__cap--admin">ADMIN</span>' +
+        "</div>";
+    }
     var cap = q.cap, limit = q.limit;
     var pct = Math.min(100, Math.round(limit / cap * 100));
     var nextSec = q.nextMilestone;
@@ -687,9 +742,12 @@
     opts = opts || {};
     var r = rightsRows(it);
     var acceptedTotal = r.accepted.reduce(function (s, a) { return s + (a.amount || 0); }, 0);
+    var isAdmin = !!opts.admin;
+    var allowed = !!opts.allowed || isAdmin;
+    var adminBadge = isAdmin ? '<span class="badge badge--admin">' + escapeHtml(adminLabel(opts)) + "</span>" : "";
     var head = '<div class="detail-head">' +
       '<div class="detail-head__nav"><a href="search.html">물건 검색</a> <span aria-hidden="true">›</span> <span>' + escapeHtml(it.region.sido + " " + it.region.sigungu) + "</span></div>" +
-      '<div class="badges">' + badgeFor(it, opts.today) + '<span class="badge badge--kind">' + escapeHtml(it.kind === "onbid" ? "온비드 공매" : "법원경매") + "</span></div>" +
+      '<div class="badges">' + adminBadge + badgeFor(it, opts.today) + '<span class="badge badge--kind">' + escapeHtml(it.kind === "onbid" ? "온비드 공매" : "법원경매") + "</span></div>" +
       "<h1>" + escapeHtml(it.region.sigungu) + " " + escapeHtml(it.usage) + " " + (it.area.building || it.area.land) + "㎡</h1>" +
       '<p class="detail-head__addr">' + escapeHtml(it.address) + "</p>" +
       '<div class="detail-head__price">' +
@@ -726,7 +784,12 @@
         '<div><span>예상 임대료</span><b>' + ((it.rent && it.rent.monthly) ? fmtWon(it.rent.monthly) + "/월" : "-") + "</b></div>" +
       "</div></div>";
 
-    var gated = '<div class="panel panel--gated" id="gated-panel">' + (opts.allowed
+    var gated = '<div class="panel panel--gated" id="gated-panel">' +
+      (isAdmin
+        ? '<div class="admin-note"><span class="badge badge--admin">' + escapeHtml(adminLabel(opts)) + '</span>' +
+          '<span class="small dim">관리자 계정 — 한도·차감 없이 모든 권리분석을 보고 있습니다.</span></div>'
+        : "") +
+      (allowed
       ? renderRights(it) + '<h2 class="h2 mt-24">실거래 비교</h2>' + renderMarket(it) +
         '<h2 class="h2 mt-24">임대 수익 시뮬레이션 <span class="dim">(대출 60%·금리 4.6% 가정)</span></h2>' + renderDistributionMini(it)
       : renderGateLock(opts.quota || computeQuota({}, {}), {})) + "</div>";
@@ -768,6 +831,8 @@
     calendar: calendar,
     shiftMonth: shiftMonth,
     computeQuota: computeQuota,
+    adminLabel: adminLabel,
+    ADMIN_LABEL: ADMIN_LABEL,
     reachedMilestones: reachedMilestones,
     toNum: toNum,
     calcBid: calcBid,

@@ -215,7 +215,8 @@
     if (can) can.setAttribute("href", "https://auction.wishwifi.com/item.html?id=" + encodeURIComponent(it.id));
 
     function paint(allowed, q) {
-      var html = C.renderDetail(it, { today: state.today, allowed: allowed, quota: q });
+      var isAdmin = !!(q && q.admin) || !!(window.AuctionGate && window.AuctionGate.isAdmin && window.AuctionGate.isAdmin());
+      var html = C.renderDetail(it, { today: state.today, allowed: allowed, quota: q, admin: isAdmin });
       setHtml("item-head", html.head);
       setHtml("item-facts", html.facts);
       setHtml("item-summary", html.summary);
@@ -232,8 +233,12 @@
       }
       var remain = $("item-remain");
       if (remain && q) {
-        remain.innerHTML = "오늘 열람 가능 <b>" + q.remaining + "건</b> / " + q.limit + "건" +
-          (q.limit >= q.cap ? " (최대 " + q.cap + "건)" : "");
+        if (q.admin) {
+          remain.innerHTML = "🔓 <b>" + C.escapeHtml(C.adminLabel()) + "</b> — 열람 한도·차감 없음 (오늘 " + q.used + "건 확인)";
+        } else {
+          remain.innerHTML = "오늘 열람 가능 <b>" + q.remaining + "건</b> / " + q.limit + "건" +
+            (q.limit >= q.cap ? " (최대 " + q.cap + "건)" : "");
+        }
         remain.hidden = false;
       }
       refreshAds();
@@ -252,7 +257,11 @@
       else {
         var q = gate && gate.quota ? gate.quota() : null;
         var remain = $("item-remain");
-        if (remain && q) remain.innerHTML = "오늘 열람 가능 <b>" + q.remaining + "건</b> / " + q.limit + "건";
+        if (remain && q) {
+          remain.innerHTML = q.admin
+            ? "🔓 <b>" + C.escapeHtml(C.adminLabel()) + "</b> — 열람 한도·차감 없음 (오늘 " + q.used + "건 확인)"
+            : "오늘 열람 가능 <b>" + q.remaining + "건</b> / " + q.limit + "건";
+        }
       }
     });
   }

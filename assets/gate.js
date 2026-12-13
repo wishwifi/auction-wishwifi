@@ -1,9 +1,13 @@
 /* =========================================================================
-   assets/gate.js — 열람 게이트 · 카카오 로그인 · 체류시간 보상
+   assets/gate.js — 열람 게이트 · 카카오 로그인 · 체류시간 보상 · 관리자 무제한
    -------------------------------------------------------------------------
    · 비로그인: 하루 3건
    · 카카오 로그인: 기본 6건 + 체류 60/180/300초마다 +3건
    · 어떤 경우에도 하루 최대 15건(MAX_DAILY_VIEWS)을 넘지 않습니다.
+   · 관리자(profiles.role = 'admin'): 한도·차감 없이 무제한 열람
+       - Supabase 연결 시: 서버 gate_status/gate_view 가 내려준 is_admin 으로만 판정
+         (config 의 adminEmails 는 기록용. 클라이언트 값은 권한이 되지 못한다.)
+       - 데모 모드: config.admin.demoAdmin 이 true 일 때 '관리자 데모' 버튼으로 시험
    · Supabase URL/Key 가 config.js 에 없으면 "로컬 데모 모드"(기기 저장)로 동작.
    ========================================================================= */
 (function () {
@@ -15,10 +19,14 @@
   var MAX = GATE.maxDailyViews === undefined ? 15 : GATE.maxDailyViews;
   var REWARD = GATE.rewardPerMilestone === undefined ? 3 : GATE.rewardPerMilestone;
   var MILESTONES = GATE.milestones || [60, 180, 300];
+  var ADMIN = CFG.admin || {};
+  var ADMIN_LABEL = ADMIN.label || "관리자 · 무제한 열람";
+  var ADMIN_DEMO = ADMIN.demoAdmin !== false;
 
   var KEY_DEVICE = "auction.device.v1";
   var KEY_DEMO = "auction.gate.demo.v1";
   var KEY_STAY = "auction.stay.v1";
+  var KEY_ADMIN = "auction.admin.demo.v1";
 
   var ls = (function () {
     try {
@@ -74,6 +82,7 @@
     ready: false,
     mode: mode,
     member: false,
+    admin: false,
     nickname: "",
     used: 0,
     claimed: [],
@@ -91,9 +100,10 @@
       memberDailyViews: GATE.memberDailyViews === undefined ? 6 : GATE.memberDailyViews,
       maxDailyViews: MAX,
       milestones: MILESTONES,
-      rewardPerMilestone: REWARD
-    }, { member: state.member, used: state.used, claimed: state.claimed });
-    if (state.serverLimit !== null) {
+      rewardPerMilestone: REWARD,
+      adminLabel: ADMIN_LABEL
+    }, { member: state.member, admin: state.admin, used: state.used, claimed: state.claimed });
+    if (!q.admin && state.serverLimit !== null) {
       var limit = Math.min(MAX, Math.max(0, state.serverLimit));
       q.limit = limit;
       q.bonus = limit - q.base;
@@ -133,10 +143,18 @@
     writeJson(KEY_DEMO, d);
   }
 
+  /** 데모 모드에서만, 그리고 config 에서 허용했을 때만 관리자 시험 가능 */
+  function demoAdminOn() {
+    return mode === "demo" && ADMIN_DEMO && ls.getItem(KEY_ADMIN) === "1";
+  }
+
   function syncFromDemo() {
     var d = demoLoad();
-    state.member = !!d.member;
-    state.nickname = d.nickname || (d.member ? "카카오 사용자(데모)" : "");
+    state.admin = demoAdminOn();
+    state.member = !!d.member || state.admin;
+    state.nickname = state.admin
+      ? "관리자(데모)"
+      : (d.nickname || (d.member ? "카카오 사용자(데모)" : ""));
     state.used = d.used.length;
     state.claimed = d.claimed.slice();
     state.serverLimit = null;
@@ -168,6 +186,7 @@
       state.nickname = meta.nickname || meta.name || meta.preferred_username || (u.email || "회원");
     } else {
       state.member = false;
+      state.admin = false;
       state.nickname = "";
       state.used = 0;
       state.claimed = [];
@@ -187,7 +206,8 @@
 
   function applyStatus(s) {
     if (!s) return;
-    state.member = !!s.member;
+    state.admin = !!(s.is_admin || s.unlimited);
+    state.member = !!s.member || state.admin;
     state.used = Number(s.used || 0);
     var bonus = Number(s.bonus || 0);
     var count = Math.round(bonus / REWARD);
@@ -223,9 +243,9 @@
   }
 
   function claimMilestone(seconds) {
-    if (!state.member) return Promise.resolve(false);
+    if (!state.member || state.admin) return Promise.resolve(false);
     var q = quota();
-    if (q.limit >= MAX) return Promise.resolve(false);
+    if (q.admin || q.limit >= MAX) return Promise.resolve(false);
     var reached = C.reachedMilestones(seconds, state.claimed, MILESTONES);
     if (!reached.length) return Promise.resolve(false);
     var target = reached[0];
@@ -260,7 +280,7 @@
       stay.seconds += 1;
       saveStay(false);
       var q = quota();
-      if (state.member && q.limit < MAX) {
+      if (state.member && !state.admin && q.limit < MAX) {
         var reached = C.reachedMilestones(stay.seconds, state.claimed, MILESTONES);
         if (reached.length) claimMilestone(stay.seconds);
       }
@@ -272,14 +292,23 @@
   function paintDemoBanner() {
     if (state.mode !== "demo") return;
     if (ls.getItem("auction.demoDismiss") === "1") return;
-    if (document.getElementById("demo-banner")) return;
+    var existing = document.getElementById("demo-banner");
+    if (existing) {
+      var btn = existing.querySelector ? existing.querySelector("[data-admin-toggle]") : null;
+      if (btn) btn.textContent = state.admin ? "관리자 데모 끄기" : "관리자 데모 켜기";
+      existing.classList.toggle("banner--admin", !!state.admin);
+      return;
+    }
     var host = document.querySelector(".wrap") || document.getElementById("main");
     if (!host || !host.insertBefore) return;
     var div = document.createElement("div");
     div.id = "demo-banner";
     div.className = "banner banner--demo";
     div.innerHTML = '<b>데모 모드</b> <span>Supabase URL·Key가 아직 없어 열람 기록이 이 브라우저에만 저장됩니다. ' +
-      "카카오 로그인 버튼을 누르면 데모 회원으로 전환되어 6건 + 체류 보상을 그대로 시험할 수 있습니다.</span>" +
+      "카카오 로그인 버튼을 누르면 데모 회원으로 전환되어 6건 + 체류 보상을 그대로 시험할 수 있습니다." +
+      (ADMIN_DEMO ? " 관리자 화면은 '관리자 데모' 버튼으로 바로 확인할 수 있습니다." : "") + "</span>" +
+      (ADMIN_DEMO ? '<button type="button" class="btn btn-ghost btn-sm" data-admin-toggle>' +
+        (state.admin ? "관리자 데모 끄기" : "관리자 데모 켜기") + "</button>" : "") +
       '<button type="button" class="banner__close" aria-label="안내 닫기">✕</button>';
     host.insertBefore(div, host.firstChild);
     var close = div.querySelector(".banner__close");
@@ -294,14 +323,20 @@
     if (!slot) return;
     var html;
     if (state.member) {
-      html = '<span class="who" title="' + C.escapeHtml(state.mode === "demo" ? "데모 로그인" : "카카오 로그인") + '">' +
+      html = '<span class="who' + (state.admin ? " who--admin" : "") + '" title="' +
+        C.escapeHtml(state.admin ? ADMIN_LABEL : (state.mode === "demo" ? "데모 로그인" : "카카오 로그인")) + '">' +
         '<span class="who__dot" aria-hidden="true"></span>' + C.escapeHtml(state.nickname) + "</span>" +
+        (state.admin ? '<span class="admin-chip">' + C.escapeHtml(ADMIN_LABEL) + "</span>" : "") +
         '<button type="button" class="btn btn-ghost btn-sm" data-logout>로그아웃</button>';
     } else {
       html = '<button type="button" class="btn btn-kakao btn-sm" data-login>카카오 로그인</button>';
     }
     if (state.mode === "demo") {
       html += '<span class="mode-chip" title="Supabase 설정 전에는 이 기기에만 저장됩니다">데모</span>';
+      if (ADMIN_DEMO) {
+        html += '<button type="button" class="btn btn-ghost btn-sm" data-admin-toggle title="데모 모드에서만 동작하는 관리자 화면 시험">' +
+          (state.admin ? "관리자 해제" : "관리자 데모") + "</button>";
+      }
     }
     slot.innerHTML = html;
   }
@@ -310,18 +345,18 @@
     var q = quota();
     var bar = document.getElementById("stay-bar");
     if (bar) {
-      bar.innerHTML = C.renderStayBar(q, stay.seconds, { rewardPerMilestone: REWARD, maxDailyViews: MAX });
-      bar.setAttribute("data-limit", String(q.limit));
-      bar.setAttribute("data-remaining", String(q.remaining));
+      bar.innerHTML = C.renderStayBar(q, stay.seconds, { rewardPerMilestone: REWARD, maxDailyViews: MAX, adminLabel: ADMIN_LABEL });
+      bar.setAttribute("data-limit", q.admin ? "admin" : String(q.limit));
+      bar.setAttribute("data-remaining", q.admin ? "-1" : String(q.remaining));
     }
     var strip = document.getElementById("stay-strip");
     if (strip) {
-      var pct = Math.min(100, Math.round(q.limit / MAX * 100));
+      var pct = q.admin ? 100 : Math.min(100, Math.round(q.limit / MAX * 100));
       strip.style.width = pct + "%";
-      strip.setAttribute("aria-valuenow", String(q.limit));
+      strip.setAttribute("aria-valuenow", q.admin ? String(MAX) : String(q.limit));
     }
     var counters = document.querySelectorAll("[data-gatelimit]");
-    for (var i = 0; i < counters.length; i++) counters[i].textContent = q.remaining + "건";
+    for (var i = 0; i < counters.length; i++) counters[i].textContent = q.admin ? "무제한" : q.remaining + "건";
   }
 
   function paint() {
@@ -355,13 +390,24 @@
       d.member = false;
       d.nickname = "";
       demoSave(d);
+      if (state.admin) ls.setItem(KEY_ADMIN, "0");
       syncFromDemo();
       emit();
+      paint();
       return;
     }
     loadClient().then(function (client) {
-      if (client) client.auth.signOut().then(function () { refreshStatus().then(emit); });
+      if (client) client.auth.signOut().then(function () { refreshStatus().then(function () { emit(); paint(); }); });
     });
+  }
+
+  /** 데모 전용 관리자 전환. 실서비스(Supabase)에서는 아무 일도 하지 않는다. */
+  function onAdminToggle() {
+    if (state.mode !== "demo" || !ADMIN_DEMO) return;
+    ls.setItem(KEY_ADMIN, state.admin ? "0" : "1");
+    syncFromDemo();
+    emit();
+    paint();
   }
 
   document.addEventListener("click", function (ev) {
@@ -369,6 +415,7 @@
     while (t && t !== document) {
       if (t.hasAttribute && t.hasAttribute("data-login")) { ev.preventDefault(); onLoginClick(); return; }
       if (t.hasAttribute && t.hasAttribute("data-logout")) { ev.preventDefault(); onLogoutClick(); return; }
+      if (t.hasAttribute && t.hasAttribute("data-admin-toggle")) { ev.preventDefault(); onAdminToggle(); return; }
       t = t.parentNode;
     }
   });
@@ -379,13 +426,16 @@
     mode: function () { return state.mode; },
     isConfigured: function () { return configured; },
     isMember: function () { return state.member; },
+    isAdmin: function () { return state.admin; },
+    adminLabel: function () { return ADMIN_LABEL; },
     nickname: function () { return state.nickname; },
     quota: quota,
     staySeconds: function () { return stay.seconds; },
     subscribe: function (fn) { listeners.push(fn); return function () { var i = listeners.indexOf(fn); if (i >= 0) listeners.splice(i, 1); }; },
-    /** 상세 페이지 진입 시 호출. 이미 본 물건이면 차감하지 않습니다. */
+    /** 상세 페이지 진입 시 호출. 이미 본 물건이면 차감하지 않습니다. 관리자는 항상 허용·무차감. */
     view: function (itemId) {
       if (!configured) {
+        if (state.admin) return Promise.resolve({ allowed: true, counted: false, unlimited: true, quota: quota() });
         var d = demoLoad();
         var q = quota();
         if (d.used.indexOf(itemId) >= 0) return Promise.resolve({ allowed: true, counted: false, quota: q });
@@ -398,9 +448,10 @@
       }
       return rpc("gate_view", { p_device: deviceId(), p_item: String(itemId) })
         .then(function (res) {
+          if (res && res.unlimited) state.admin = true;
           applyStatus(res && res.status ? res.status : res);
           emit();
-          return { allowed: !!(res && res.allowed), counted: !!(res && res.counted), quota: quota() };
+          return { allowed: !!(res && res.allowed), counted: !!(res && res.counted), unlimited: !!(res && res.unlimited), quota: quota() };
         })
         .catch(function () {
           state.error = "열람 한도를 확인하지 못했습니다.";

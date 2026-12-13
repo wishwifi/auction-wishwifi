@@ -46,6 +46,22 @@ window.AUCTION_CONFIG = {
     demoAutoMember: true
   },
 
+  /* --- 관리자(무제한 열람) ------------------------------------------------
+     adminEmails 는 "누가 관리자인지"를 사람이 알아보기 위한 기록용 목록입니다.
+     실제 권한 판정은 두 가지 경우로만 합니다.
+       · Supabase 연결 시 : 오직 DB `profiles.role = 'admin'` (서버 RPC 검증)
+       · 데모 모드        : 아래 demoAdmin 허용 + 화면의 '관리자 데모' 버튼
+     즉, 이 목록에 이메일을 적었다고 해서 실서비스에서 관리자가 되지는 않습니다.
+     (클라이언트 값은 얼마든지 위조될 수 있으므로 서버 검증이 유일한 기준입니다.) */
+  adminEmails: ["official.needpress@gmail.com", "youarevoters@gmail.com"],
+
+  admin: {
+    /* 데모 모드(Supabase 미연결)에서 관리자 화면을 시험할 수 있게 허용 */
+    demoAdmin: true,
+    /* 관리자 배지 문구 */
+    label: "관리자 · 무제한 열람"
+  },
+
   /* --- 데이터 -----------------------------------------------------------
      수집기가 돌기 전에는 data/auctions.json 의 샘플 데이터를 씁니다. */
   data: {

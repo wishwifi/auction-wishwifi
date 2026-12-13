@@ -12,6 +12,7 @@
 | 정적 사이트 | ✅ 완성 (`work/auction-wishwifi/`) |
 | 샘플 데이터 26건 | ✅ 포함 (법원경매 20 + 온비드 6) — 화면에 "예시 데이터" 배너 표시 |
 | 열람 게이트(비로그인 3 / 로그인 6 + 체류 보상 / 최대 15) | ✅ 로컬 데모 모드로 동작 |
+| 관리자 무제한 열람(`profiles.role = 'admin'`) | ✅ 서버 검증 + 데모 모드 버튼 (SETUP §3-6) |
 | Supabase 연동 | ⬜ `config.js` 에 URL·Key 입력 + `schema.sql` 실행 필요 |
 | 카카오 로그인 | ⬜ Supabase Kakao Provider 설정 필요 |
 | 온비드 수집기 | ⬜ `DATA_GO_KR_API_KEY` 필요 |
@@ -39,7 +40,7 @@ work/auction-wishwifi/
 ├─ assets/
 │  ├─ style.css          디자인 (390px~1280px 반응형)
 │  ├─ core.js            순수 로직(필터·통계·캘린더·계산기·렌더러) — 테스트 대상
-│  ├─ gate.js            열람 게이트 / 카카오 로그인 / 체류 타이머
+│  ├─ gate.js            열람 게이트 / 카카오 로그인 / 체류 타이머 / 관리자 무제한
 │  ├─ app.js             페이지별 화면 조립
 │  ├─ ads.js             애드센스 슬롯 초기화
 │  ├─ auctions-data.js   data/auctions.json 의 JS 사본(자동 생성)
@@ -126,6 +127,48 @@ supabase: {
 
 > **anon key 는 공개되어도 되는 키**입니다. 쓰기 권한은 RLS·RPC 로 제한되어 있고,
 > `service_role` 키는 절대 `config.js` 에 넣지 마세요.
+
+### 3-6. 관리자(무제한 열람) 지정
+
+관리자로 지정된 계정은 **하루 15건 상한과 열람 횟수 차감 없이** 모든 물건의
+권리분석을 볼 수 있습니다. 하단 고정 바와 물건 상세에 `관리자 · 무제한 열람` 배지가 표시됩니다.
+
+1. 사이트에서 **본인 카카오 계정으로 한 번 로그인**합니다.
+   (로그인 시 `profiles` 행이 자동으로 생깁니다. 먼저 로그인해야 지정할 대상이 있습니다.)
+2. Supabase → **SQL Editor** → New query 에서 아래 **한 줄**을 실행합니다.
+
+   ```sql
+   update public.profiles set role = 'admin'
+    where id = (select id from auth.users where email = 'official.needpress@gmail.com');
+   ```
+
+   카카오 로그인은 이메일 동의항목을 켜지 않으면 `email` 이 비어 있을 수 있습니다.
+   그때는 먼저 목록을 보고 닉네임으로 지정하세요.
+
+   ```sql
+   select id, nickname, role from public.profiles;   -- 대상 확인
+   update public.profiles set role = 'admin' where nickname = '<카카오 닉네임>';
+   ```
+
+3. 확인: `select id, nickname, role from public.profiles;` → `role = admin`
+4. 사이트를 새로고침합니다. 헤더에 `관리자 · 무제한 열람` 칩, 하단 바에 `무제한` 게이지가 뜨면 완료입니다.
+5. 해제: `update public.profiles set role = 'user' where id = '<uuid>';`
+
+**권한 판정은 서버에서만 합니다.**
+
+- `config.js` 의 `adminEmails: ["official.needpress@gmail.com", "youarevoters@gmail.com"]` 는
+  *누가 관리자인지 사람이 알아보기 위한 기록용 목록*입니다. 여기에 이메일을 적어도
+  실서비스에서 관리자가 되지 않습니다.
+- 실제 판정은 `profiles.role = 'admin'` 이고, `gate_status` / `gate_view` RPC(security definer)가
+  `is_admin: true, unlimited: true, limit: null` 을 돌려줍니다. 브라우저에서 값을 조작해도
+  서버가 관리자가 아니라고 답하면 잠금 화면이 그대로 나옵니다.
+- 관리자 열람은 `view_logs` 에 기록하지도, 횟수를 깎지도 않습니다.
+
+**데모 모드에서 바로 시험하기** — Supabase 를 연결하기 전에도 관리자 화면을 볼 수 있습니다.
+헤더의 `관리자 데모` 버튼(또는 상단 데모 안내의 `관리자 데모 켜기`)을 누르면
+`관리자 · 무제한 열람` 상태로 전환되고, 다시 누르면 해제됩니다.
+이 버튼은 데모 모드에서만 동작하며, Supabase 를 연결하면 자동으로 사라집니다.
+(`config.js` → `admin.demoAdmin: false` 로 끌 수도 있습니다.)
 
 ---
 
@@ -254,6 +297,7 @@ Play 스토어 등록 전 필요한 것:
 - [ ] `config.js` Supabase URL/Key 입력
 - [ ] `schema.sql` 실행 + `gate_status` 확인
 - [ ] 카카오 앱 Redirect URI 등록
+- [ ] 관리자 지정: 로그인 후 `update public.profiles set role = 'admin' where ...` (§3-6)
 - [ ] `DATA_GO_KR_API_KEY` 등록 후 수집 1회 실행
 - [ ] 애드센스 광고 단위 ID 교체
 - [ ] Netlify 배포 + CNAME + HTTPS
@@ -267,6 +311,7 @@ Play 스토어 등록 전 필요한 것:
 | 헤더에 `데모` 칩이 계속 보임 | `config.js` 의 url/anonKey 가 비어 있음 |
 | 카카오 로그인 후 흰 화면 | Supabase Redirect URLs 에 도메인 미등록 |
 | 열람 한도가 계속 3건 | Supabase 미연결(데모 저장소는 기기 localStorage) |
+| 관리자 배지가 안 보임 | `profiles.role` 이 `admin` 인지 확인 (§3-6). Supabase 연결 전이면 '관리자 데모' 버튼으로 시험 |
 | 온비드 수집 0건 | 인증키 미승인 또는 `prvtDivCd`/`pvctTrgtYn` 누락 |
 | 법원경매 파싱 0건 | 사이트 개편 → `--input` 방식 사용 |
 | 광고가 안 보임 | 애드센스 심사 전·광고 차단기·슬롯 ID 불일치 |

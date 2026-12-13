@@ -8,6 +8,8 @@
 --   · 비로그인 3건 / 로그인 기본 6건 + 체류 60·180·300초마다 3건
 --   · 하드 상한 15건 — gate_config.max_daily_views 는 15를 넘을 수 없고,
 --     모든 RPC 가 least(max_daily_views, base+bonus) 로 막는다.
+--   · 관리자(profiles.role = 'admin')는 열람 한도·기록 차감 없이 무제한 열람.
+--     관리자 판정은 오직 서버(profiles.role)에서만 한다. 클라이언트 값은 신뢰하지 않는다.
 -- =========================================================================
 
 create extension if not exists pgcrypto;
@@ -31,9 +33,22 @@ create table if not exists public.profiles (
   nickname   text,
   avatar_url text,
   provider   text default 'kakao',
+  role       text not null default 'user' check (role in ('user', 'admin')),
   created_at timestamptz not null default now(),
   updated_at timestamptz not null default now()
 );
+
+-- 이미 만든 프로젝트에도 role 컬럼과 제약을 더한다(재실행 안전).
+alter table public.profiles add column if not exists role text not null default 'user';
+do $$
+begin
+  if not exists (select 1 from pg_constraint
+                  where conname = 'profiles_role_check'
+                    and conrelid = 'public.profiles'::regclass) then
+    alter table public.profiles
+      add constraint profiles_role_check check (role in ('user', 'admin'));
+  end if;
+end $$;
 
 alter table public.profiles enable row level security;
 
@@ -48,6 +63,14 @@ create policy "profiles self insert" on public.profiles
 drop policy if exists "profiles self update" on public.profiles;
 create policy "profiles self update" on public.profiles
   for update to authenticated using (auth.uid() = id) with check (auth.uid() = id);
+
+-- 중요: RLS 자기 행 정책만으로는 "내 행의 role 을 admin 으로 바꾸기"가 열립니다.
+-- 컬럼 권한으로 role 은 클라이언트가 건드릴 수 없게 막습니다(관리자 지정은 SQL Editor 에서만).
+revoke insert, update on public.profiles from anon, authenticated;
+grant insert (id, nickname, avatar_url, provider, created_at, updated_at)
+  on public.profiles to authenticated;
+grant update (nickname, avatar_url, provider, updated_at)
+  on public.profiles to authenticated;
 
 -- 로그인 시 profiles 자동 생성
 create or replace function public.handle_new_user()
@@ -75,6 +98,21 @@ drop trigger if exists on_auth_user_created on auth.users;
 create trigger on_auth_user_created
   after insert on auth.users
   for each row execute function public.handle_new_user();
+
+-- ---------------------------------------------------------------- 관리자 판정
+-- profiles.role = 'admin' 인 로그인 사용자만 true. 서버 전용(클라이언트가 위조할 수 없음).
+create or replace function public.is_admin()
+returns boolean
+language sql
+stable
+security definer
+set search_path = public, pg_temp
+as $$
+  select exists (
+    select 1 from public.profiles
+     where id = auth.uid() and role = 'admin'
+  );
+$$;
 
 -- ---------------------------------------------------------------- 열람 기록
 create table if not exists public.view_logs (
@@ -170,6 +208,7 @@ declare
   subj   text;
   d      date;
   member boolean;
+  adm    boolean;
   used   int;
   bonus  int;
   lim    int;
@@ -179,6 +218,7 @@ begin
   subj   := public.subject_for(p_device);
   d      := public.kst_today();
   member := (auth.uid() is not null);
+  adm    := public.is_admin();
 
   select count(*) into used
     from public.view_logs
@@ -194,11 +234,30 @@ begin
     base  := cfg.guest_daily_views;
   end if;
 
+  -- 관리자: 한도 없음. limit/remaining/cap 을 null 로 돌려주고 unlimited=true 로 알린다.
+  if adm then
+    return jsonb_build_object(
+      'member',    true,
+      'is_admin',  true,
+      'unlimited', true,
+      'base',      base,
+      'bonus',     0,
+      'limit',     null,
+      'cap',       null,
+      'used',      used,
+      'remaining', null,
+      'milestones', to_jsonb(cfg.milestones),
+      'reward',    cfg.reward_per_milestone
+    );
+  end if;
+
   -- 절대 상한: max_daily_views (<=15)
   lim := least(cfg.max_daily_views, base + bonus);
 
   return jsonb_build_object(
     'member',    member,
+    'is_admin',  false,
+    'unlimited', false,
     'base',      base,
     'bonus',     greatest(0, lim - base),
     'limit',     lim,
@@ -232,6 +291,13 @@ begin
 
   subj := public.subject_for(p_device);
   d    := public.kst_today();
+
+  -- 관리자: 모든 물건을 제한 없이 열람. 열람 기록도 남기지 않고 횟수도 차감하지 않는다.
+  if public.is_admin() then
+    return jsonb_build_object('allowed', true, 'counted', false, 'unlimited', true,
+                              'status', public.gate_status(p_device));
+  end if;
+
   st   := public.gate_status(p_device);
   lim  := (st ->> 'limit')::int;
   used := (st ->> 'used')::int;
@@ -321,6 +387,11 @@ begin
     return jsonb_build_object('granted', false, 'reason', 'login_required', 'status', public.gate_status(null));
   end if;
 
+  -- 관리자는 한도가 없으므로 체류 보상을 지급하지 않는다.
+  if public.is_admin() then
+    return jsonb_build_object('granted', false, 'reason', 'unlimited', 'status', public.gate_status(null));
+  end if;
+
   select * into cfg from public.gate_config where id = 1;
   subj := public.subject_for(null);
   d    := public.kst_today();
@@ -374,6 +445,7 @@ end;
 $$;
 
 -- ---------------------------------------------------------------- 권한
+revoke all on function public.is_admin()          from public;
 revoke all on function public.gate_status(text)   from public;
 revoke all on function public.gate_view(text, text) from public;
 revoke all on function public.gate_start()        from public;
@@ -395,7 +467,22 @@ select day,
   from public.view_logs
  group by day;
 
+-- ---------------------------------------------------------------- 관리자 지정
+-- 1) 사이트에서 본인 카카오 계정으로 한 번 로그인한다(profiles 행이 자동 생성됨).
+-- 2) Supabase > SQL Editor 에서 아래 한 줄을 실행한다.
+--
+--    update public.profiles set role = 'admin'
+--     where id = (select id from auth.users where email = 'official.needpress@gmail.com');
+--
+--    (카카오는 이메일 동의항목이 꺼져 있으면 email 이 비어 있을 수 있습니다.
+--     그때는 닉네임으로 지정하세요.)
+--    update public.profiles set role = 'admin' where nickname = '<카카오 닉네임>';
+--
+-- 3) 사이트를 새로고침하면 하단 바와 물건 상세에 '관리자 · 무제한 열람' 배지가 뜹니다.
+--    해제: update public.profiles set role = 'user' where id = '<uuid>';
+
 -- ---------------------------------------------------------------- 확인 쿼리
 --   select public.gate_status('test-device-0001');
+--   select id, nickname, role from public.profiles;   -- role 확인
 --   select * from public.gate_config;
 --   select subject, day, count(*) from public.view_logs group by 1,2 order by 2 desc limit 20;

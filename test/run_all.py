@@ -309,8 +309,7 @@ t('카드 렌더', html.indexOf('item-card') >= 0 && html.indexOf('9억 9,400만
 t('카드 링크', html.indexOf('item.html?id=a') >= 0, html.slice(0, 160));
 
 var stay = C.renderStayBar({member:true, remaining:12, limit:12, cap:15, used:0, base:6, nextMilestone:180, milestones:[], claimed:[60]}, 120, {rewardPerMilestone:3});
-t('게이지 렌더', stay.indexOf('12건 남음') >= 0 && stay.indexOf('+3건') >= 0);
-var stayMax = C.renderStayBar({member:true, remaining:0, limit:15, cap:15, used:15, base:6, nextMilestone:null, milestones:[], claimed:[60,180,300]}, 400, {rewardPerMilestone:3});
+t('게이지 렌더', stay.indexOf('12건 남음') >= 0 && stay.indexOf('+3건') >= 0);var stayMax = C.renderStayBar({member:true, remaining:0, limit:15, cap:15, used:15, base:6, nextMilestone:null, milestones:[], claimed:[60,180,300]}, 400, {rewardPerMilestone:3});
 t('15/15 표시', stayMax.indexOf('15/15 최대치 달성') >= 0, stayMax);
 
 var lock = C.renderGateLock(C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15}, {member:false, used:3, claimed:[]}));
@@ -320,6 +319,23 @@ var detail = C.renderDetail(rows[0], {allowed:true, today:'2026-12-14', quota:C.
 t('상세 렌더', detail.head.indexOf('권리분석') < 0 && detail.gated.indexOf('말소기준권리') >= 0);
 var detailLocked = C.renderDetail(rows[0], {allowed:false, today:'2026-12-14', quota:C.computeQuota({}, {used:3})});
 t('상세 잠금', detailLocked.gated.indexOf('gate-lock') >= 0);
+
+/* ---- 관리자 무제한 ---- */
+var qa = C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15, milestones:[60,180,300], rewardPerMilestone:3}, {member:true, admin:true, used:20, claimed:[]});
+t('관리자 quota 무제한', qa.admin === true && qa.unlimited === true && qa.limit === null && qa.remaining === null && qa.cap === null, JSON.stringify(qa));
+t('관리자 사용량은 그대로 표시', qa.used === 20 && qa.viewUsed === 20, qa.used);
+var qa0 = C.computeQuota({maxDailyViews:15}, {admin:true, used:0});
+t('관리자 비로그인 플래그 방어', qa0.member === true && qa0.admin === true, JSON.stringify(qa0));
+var adminBar = C.renderStayBar(qa, 70, {rewardPerMilestone:3});
+t('관리자 하단 바', adminBar.indexOf('관리자 · 무제한 열람') >= 0 && adminBar.indexOf('무제한') >= 0 && adminBar.indexOf('건 남음') === -1, adminBar.slice(0,200));
+var adminDetail = C.renderDetail(rows[0], {allowed:false, admin:true, today:'2026-12-14', quota:qa});
+t('관리자 상세 무제한 열람', adminDetail.gated.indexOf('말소기준권리') >= 0 && adminDetail.gated.indexOf('gate-lock') === -1, adminDetail.gated.slice(0,120));
+t('관리자 상세 배지', adminDetail.head.indexOf('badge--admin') >= 0 && adminDetail.gated.indexOf('관리자 · 무제한 열람') >= 0, adminDetail.gated.slice(0,160));
+var adminLock = C.renderGateLock(qa);
+t('관리자 잠금화면 없음', adminLock.indexOf('gate-lock--admin') >= 0 && adminLock.indexOf('카카오로 로그인') === -1, adminLock.slice(0,160));
+t('관리자 라벨', C.adminLabel() === '관리자 · 무제한 열람', C.adminLabel());
+var normalDetail = C.renderDetail(rows[0], {allowed:true, today:'2026-12-14', quota:q2});
+t('일반 사용자 배지 없음', normalDetail.head.indexOf('badge--admin') === -1, 'admin 배지가 붙음');
 """
     try:
         out = run_js(src + tests + "\nJSON.stringify(__results)")
@@ -339,16 +355,20 @@ window.AUCTION_CONFIG = {
   siteName: '경매온', siteUrl: 'https://auction.wishwifi.com',
   adsense: {}, supabase: { url: '', anonKey: '' },
   gate: { guestDailyViews: 3, memberDailyViews: 6, maxDailyViews: 15, milestones: [60,180,300], rewardPerMilestone: 3, countOnlyWhenVisible: true, demoAutoMember: true },
+  adminEmails: ['official.needpress@gmail.com', 'youarevoters@gmail.com'],
+  admin: { demoAdmin: true, label: '관리자 · 무제한 열람' },
   data: { url: 'data/auctions.json' }
 };
 """
 
 
-def gate_ctx(seed):
+def gate_ctx(seed, admin=False):
     """데모 저장소를 seed 로 채운 새 컨텍스트에서 gate.js 를 부팅."""
     ctx = quickjs.Context()
     ctx.set_time_limit(20)
     pre = FAKE_DOM + "\nlocalStorage.setItem('auction.gate.demo.v1', %s);\n" % json.dumps(json.dumps(seed))
+    if admin:
+        pre += "localStorage.setItem('auction.admin.demo.v1', '1');\n"
     ctx.eval(pre + GATE_CONFIG + read("assets/core.js") + "\n" + read("assets/gate.js"))
     return ctx
 
@@ -451,6 +471,73 @@ def check_gate():
             ok("로그인 최대 15건 · 16·17번째 거부 (하드 캡)")
     except Exception as e:  # noqa: BLE001
         bad("15건 상한 흐름", str(e)[:300])
+
+    # --- 관리자(데모): 한도·차감 없이 20건 연속 열람
+    try:
+        ctx = gate_ctx({"day": today, "member": False, "nickname": "", "used": [], "claimed": []}, admin=True)
+        q = json.loads(ctx.eval("JSON.stringify(AuctionGate.quota())"))
+        if q.get("admin") is not True or q.get("limit") is not None:
+            bad("관리자 quota", json.dumps(q, ensure_ascii=False)[:300])
+        else:
+            ok("관리자 quota → 무제한(limit null)")
+        ctx.eval("""
+        globalThis.__RA = null;
+        (function () {
+          var out = [];
+          function step(n) {
+            if (n > 20) {
+              globalThis.__RA = JSON.stringify({
+                allowed: out.map(function (x) { return x.a; }),
+                counted: out.map(function (x) { return x.c; }),
+                unlimited: out.map(function (x) { return x.u; }),
+                admin: AuctionGate.isAdmin(),
+                q: AuctionGate.quota()
+              });
+              return;
+            }
+            AuctionGate.view('admin-item-' + n).then(function (r) {
+              out.push({ a: r.allowed, c: r.counted, u: r.unlimited });
+              step(n + 1);
+            });
+          }
+          step(1);
+        })();
+        """)
+        pump(ctx, 600)
+        res = json.loads(ctx.eval("globalThis.__RA"))
+        if len(res["allowed"]) != 20:
+            bad("관리자 무제한 열람", f"{len(res['allowed'])}회 결과")
+        elif not all(res["allowed"]):
+            bad("관리자 무제한 열람", "거부된 열람이 있음: " + str(res["allowed"]))
+        elif any(res["counted"]):
+            bad("관리자 무차감", "차감된 열람이 있음: " + str(res["counted"]))
+        elif res["q"].get("used") != 0:
+            bad("관리자 사용량", str(res["q"]))
+        elif res["admin"] is not True:
+            bad("관리자 플래그", str(res["admin"]))
+        else:
+            ok("관리자 20건 열람 모두 허용 · 차감 없음 · 15건 상한 미적용")
+    except Exception as e:  # noqa: BLE001
+        bad("관리자 무제한 열람", str(e)[:300])
+
+    # --- 데모 '관리자 데모' 버튼 전환/해제
+    try:
+        ctx = gate_ctx({"day": today, "member": False, "nickname": "", "used": [], "claimed": []})
+        before = json.loads(ctx.eval("JSON.stringify(AuctionGate.quota())"))
+        ctx.eval("__click('data-admin-toggle')")
+        after = json.loads(ctx.eval("JSON.stringify(AuctionGate.quota())"))
+        ctx.eval("__click('data-admin-toggle')")
+        again = json.loads(ctx.eval("JSON.stringify(AuctionGate.quota())"))
+        if before.get("admin") is not False or before.get("limit") != 3:
+            bad("관리자 데모 전환", "시작 상태 " + json.dumps(before, ensure_ascii=False)[:200])
+        elif after.get("admin") is not True or after.get("limit") is not None:
+            bad("관리자 데모 전환", "켠 뒤 " + json.dumps(after, ensure_ascii=False)[:200])
+        elif again.get("admin") is not False or again.get("limit") != 3:
+            bad("관리자 데모 해제", json.dumps(again, ensure_ascii=False)[:200])
+        else:
+            ok("데모 '관리자 데모' 버튼으로 전환·해제 (일반 3건으로 복귀)")
+    except Exception as e:  # noqa: BLE001
+        bad("관리자 데모 전환", str(e)[:300])
 
 
 def check_page_init():
@@ -743,9 +830,20 @@ def check_sql():
         ok(f"schema.sql SQL 파싱 ({len(trees)}개 문장)")
     except Exception as e:  # noqa: BLE001
         bad("schema.sql SQL 파싱", str(e)[:300])
-    for need in ("max_daily_views between 0 and 15", "least(", "security definer", "enable row level security"):
+    for need in ("max_daily_views between 0 and 15", "least(", "security definer", "enable row level security",
+                 "role in ('user', 'admin')", "public.is_admin()", "'unlimited'"):
         if need not in sql:
             bad("schema.sql 필수 조항", need)
+    # PL/pgSQL 함수 본문 문법(파서 수준). 실제 동작은 Supabase 에서만 확인 가능.
+    try:
+        from pglast import parser as pgparser
+        if hasattr(pgparser, "parse_plpgsql_json"):
+            pgparser.parse_plpgsql_json(sql)
+            ok("schema.sql PL/pgSQL 본문 파싱")
+        else:
+            warn("PL/pgSQL 본문 검증", "pglast parse_plpgsql_json 미지원")
+    except Exception as e:  # noqa: BLE001
+        bad("schema.sql PL/pgSQL 본문", str(e)[:300])
 
 
 def check_data():
@@ -872,6 +970,24 @@ def check_site_files():
         bad("schema 15건 상한", "제약/최소값 표현 확인 필요")
     else:
         ok("schema 15건 상한")
+
+    # 관리자 무제한 열람: 설정·스키마·안내 문서
+    missing_admin = []
+    if "adminEmails" not in cfg or "official.needpress@gmail.com" not in cfg:
+        missing_admin.append("config.adminEmails")
+    if "demoAdmin" not in cfg:
+        missing_admin.append("config.admin.demoAdmin")
+    if "add column if not exists role" not in schema and "role       text not null default 'user'" not in schema:
+        missing_admin.append("schema profiles.role")
+    if "if public.is_admin() then" not in schema:
+        missing_admin.append("schema gate_status/view 관리자 분기")
+    setup = read("SETUP.md")
+    if "set role = 'admin'" not in setup:
+        missing_admin.append("SETUP.md 관리자 지정 SQL")
+    if missing_admin:
+        bad("관리자 무제한 설정", ",".join(missing_admin))
+    else:
+        ok("관리자 무제한 열람 설정(config·schema·SETUP)")
 
     # 금지 도구(브라우저 자동화) 흔적 없음 — 정적 사이트여야 함
     if os.path.exists(os.path.join(ROOT, "package.json")):

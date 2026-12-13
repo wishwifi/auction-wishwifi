@@ -88,7 +88,13 @@ input, select, textarea { font-family: inherit; font-size: 15px; }
 #auth-slot { display: flex; align-items: center; gap: 6px; }
 .who { display: inline-flex; align-items: center; gap: 6px; font-size: 13px; font-weight: 700; color: var(--ink-2); max-width: 150px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .who__dot { width: 7px; height: 7px; border-radius: 50%; background: var(--green); flex: none; }
+.who--admin .who__dot { background: var(--accent); }
 .mode-chip { font-size: 10px; font-weight: 700; color: var(--gold); background: var(--accent-soft); border: 1px solid #f3d6b8; padding: 1px 5px; border-radius: 5px; }
+.admin-chip {
+  font-size: 10.5px; font-weight: 800; color: #fff; background: linear-gradient(90deg, #8a4b12, #c98526);
+  padding: 2px 8px; border-radius: 20px; white-space: nowrap;
+  max-width: 138px; overflow: hidden; text-overflow: ellipsis;
+}
 
 /* 체류 게이지 (상단 얇은 바) */
 .stay-top { position: fixed; top: 0; left: 0; right: 0; height: 4px; background: rgba(28, 63, 148, .08); z-index: 60; }
@@ -120,6 +126,20 @@ input, select, textarea { font-family: inherit; font-size: 15px; }
   font-size: 11px; font-weight: 800; color: var(--green); background: var(--green-soft);
   border: 1px solid #bfe6d5; border-radius: 20px; padding: 2px 9px; white-space: nowrap;
 }
+/* 관리자 무제한 열람 */
+.stay-bar__inner--admin { background: linear-gradient(90deg, #fffaf2, #ffffff 45%); }
+.stay-bar__meter--admin { background: #f6e6cd; }
+.stay-bar__meter--admin .stay-bar__fill { background: linear-gradient(90deg, #b4761c, #e8b25a); }
+.stay-bar__meter--admin .stay-bar__count { color: #4a2c05; text-shadow: none; letter-spacing: .08em; }
+.stay-bar__cap--admin { color: #8a4b12; background: #fdf0dc; border-color: #edcf9f; letter-spacing: .06em; }
+.badge--admin { background: linear-gradient(90deg, #8a4b12, #c98526); color: #fff; }
+.admin-note {
+  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+  padding: 8px 12px; margin-bottom: 14px; border-radius: 10px;
+  background: #fffaf2; border: 1px solid #edcf9f;
+}
+.gate-lock--admin { border-color: #edcf9f; background: #fffdf8; }
+.banner--admin { background: #fff4e2; border-color: #e7c189; }
 
 /* ---------------------------------------------------------------- 버튼 */
 .btn {
