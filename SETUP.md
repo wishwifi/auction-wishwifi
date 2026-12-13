@@ -219,6 +219,19 @@ GitHub Actions 에서 돌리려면 저장소 → Settings → Secrets → Action
    → 소유자·임차인 이름은 저장 전에 `김○○` 로 자동 마스킹되고,
    주민등록번호·전화번호 패턴도 제거됩니다.
 
+### 2026-12-14 확인 결과 — 실데이터는 아직 0건
+
+| 소스 | 확인한 사실 |
+|---|---|
+| 공공데이터포털(온비드) | 키 없는 호출은 `SERVICE_KEY_IS_NULL`(HTTP 401). `DATA_GO_KR_API_KEY` 없이는 수집 불가 |
+| 온비드 웹(onbid.co.kr) | 목록이 JS 로 그려지고 접속 시 로그인·대기 페이지로 리다이렉트 — HTML 만으로는 파싱 불가 |
+| 법원경매정보(courtauction.go.kr) | WebSquare SPA(`/pgj/index.on`)라 서버가 목록 HTML 을 주지 않음. robots.txt 도 제공되지 않고, 수집기로 요청하면 HTTP 500 |
+
+그래서 지금 화면은 `data/auctions.json` 의 예시 26건이며, 상단에
+`지금 보이는 물건은 사이트 동작 확인용 예시입니다` 한 줄을 표시합니다.
+실제 물건을 채우면 `data/auctions.json` 의 `meta.source` 가 `sample` 이 아니게 되어
+이 고지가 자동으로 `데이터 기준 …` 으로 바뀝니다.
+
 ---
 
 ## 6. 애드센스
