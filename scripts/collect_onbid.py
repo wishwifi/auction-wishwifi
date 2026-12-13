@@ -93,6 +93,13 @@ def fetch_page(key: str, page: int, rows: int, prpt_div: str, pvct: str, extra: 
         raise ApiError(f"게이트웨이 오류: {head.get('errMsg')} ({head.get('returnReasonCode')}) "
                        f"{head.get('returnAuthMsg', '')}")
 
+    # 데이터 없음(NODATA_ERROR) 응답 처리
+    if isinstance(data, dict) and "result" in data and "header" not in data:
+        res_obj = data.get("result") or {}
+        if str(res_obj.get("resultCode")) == "03":
+            return {"header": {"resultCode": "00", "resultMsg": "NODATA_ERROR"}, "body": {"totalCount": 0, "items": []}}
+        raise ApiError(f"서비스 오류: {res_obj.get('resultCode')} {res_obj.get('resultMsg')}")
+
     header = (data.get("header") or {}) if isinstance(data, dict) else {}
     if str(header.get("resultCode")) not in ("00", "0"):
         raise ApiError(f"서비스 오류: {header.get('resultCode')} {header.get('resultMsg')}")

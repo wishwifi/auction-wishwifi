@@ -15,7 +15,7 @@
 | 관리자 무제한 열람(`profiles.role = 'admin'`) | ✅ 서버 검증 (화면에 관리자 전환 버튼 없음) |
 | Supabase 연동 | ⬜ `config.js` 에 URL·Key 입력 + `schema.sql` 실행 필요 |
 | 카카오 로그인 | ⬜ Supabase Kakao Provider 설정 필요 |
-| 온비드 수집기 | ⬜ `DATA_GO_KR_API_KEY` 필요 |
+| 온비드 수집기 | ✅ API 키 발급 완료(2026-12-14, 개발계정 1,000회/일, 승인). 키는 vault의 named secret `DATA_GO_KR_API_KEY`에 저장됨 — `DATA_GO_KR_API_KEY="$DATA_GO_KR_API_KEY" python3 scripts/collect_onbid.py --probe` 로 동작 확인 |
 | 애드센스 슬롯 | ⬜ 광고 단위 ID 교체 권장 (`config.js`·HTML의 `data-ad-slot`) |
 
 ---
@@ -171,18 +171,18 @@ supabase: {
 
 ---
 
-## 4. 공공데이터포털 (온비드) API 키
+## 4. 공공데이터포털 (온비드) API 키 — ✅ 완료 (2026-12-14)
 
-1. https://www.data.go.kr → 회원가입
+1. ~~https://www.data.go.kr → 회원가입~~ (기존 회원: 오석우 / oliverwithpearl@gmail.com, 카카오 간편로그인으로 접속)
 2. 검색: **온비드 부동산 물건목록 조회서비스** (한국자산관리공사)
-3. **활용신청** (자동승인, 개발계정 1,000회/일)
-4. 마이페이지 → 인증키(Encoding/Decoding) 복사
+3. **활용신청** (자동승인, 개발계정 1,000회/일) → 승인됨 (활용기간 2026-12-14 ~ 2028-12-14)
+4. 인증키는 vault의 named secret `DATA_GO_KR_API_KEY`에 저장되어 있습니다. 값은 채팅·파일에 적지 않습니다.
 
 ```bash
-export DATA_GO_KR_API_KEY="발급키"
-python3 scripts/collect_onbid.py --probe     # 응답 필드 확인
-python3 scripts/collect_onbid.py --limit 50  # 소량 테스트
-python3 scripts/collect_onbid.py             # 전체 수집 후 data/auctions.json 병합
+cd work/auction-wishwifi
+DATA_GO_KR_API_KEY="$DATA_GO_KR_API_KEY" python3 scripts/collect_onbid.py --probe     # 응답 필드 확인
+DATA_GO_KR_API_KEY="$DATA_GO_KR_API_KEY" python3 scripts/collect_onbid.py --limit 50  # 소량 테스트
+DATA_GO_KR_API_KEY="$DATA_GO_KR_API_KEY" python3 scripts/collect_onbid.py             # 전체 수집 후 data/auctions.json 병합
 ```
 
 - Endpoint: `https://apis.data.go.kr/B010003/OnbidRlstListSrvc2/getRlstCltrList2`
