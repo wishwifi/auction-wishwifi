@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>경매 물건 검색 | 법원경매·공매 최저가·매각기일 | 경매온</title>
-<meta name="description" content="사건번호·지역·용도·법원·최저가율로 법원경매와 온비드 공매 물건을 검색하세요. 감정가 대비 최저가율, 유찰 횟수, 매각기일을 한눈에 비교할 수 있습니다.">
+<meta name="description" content="사건번호·지역·용도·법원·최저가율은 물론 감정가·최저가 범위, 토지·건물면적, 유찰횟수, 매각기일, 근저당·유치권·법정지상권 같은 권리조건까지 상세 조건으로 법원경매·온비드 공매 물건을 검색하세요.">
 <link rel="canonical" href="https://auction.wishwifi.com/search.html">
 <meta name="robots" content="index,follow">
 <meta name="theme-color" content="#1c3f94">
@@ -16,7 +16,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%231c3f94'/%3E%3Ctext y='.92em' x='50' font-size='62' text-anchor='middle'%3E%F0%9F%8F%9B%EF%B8%8F%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
-<link rel="stylesheet" href="assets/style.css?v=20261214c">
+<link rel="stylesheet" href="assets/style.css?v=20261215a">
 <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8530756154544319" crossorigin="anonymous"></script>
 </head>
 <body data-page="search">
@@ -47,7 +47,7 @@
   <div class="detail-head" style="margin-top:22px">
     <div class="detail-head__nav"><a href="./">홈</a> <span aria-hidden="true">›</span> <span>물건 검색</span></div>
     <h1>경매 물건 검색</h1>
-    <p class="detail-head__addr" style="margin-bottom:0">사건번호·지역·용도·법원·최저가율로 찾아보세요. 카드를 누르면 권리분석 상세로 들어갑니다.</p>
+    <p class="detail-head__addr" style="margin-bottom:0">사건번호·지역·용도·법원·최저가율은 물론, 감정가·최저가·면적·유찰횟수·권리조건까지 상세 조건으로 찾아보세요. 카드를 누르면 권리분석 상세로 들어갑니다.</p>
   </div>
 
   <div id="data-note" hidden></div>
@@ -91,6 +91,123 @@
         </select>
       </div>
     </form>
+
+    <details class="adv" id="adv-panel">
+      <summary class="adv__summary">
+        <span class="adv__title">상세 조건 설정</span>
+        <span class="adv__badge" id="adv-badge" hidden></span>
+        <span class="adv__toggle" aria-hidden="true"></span>
+      </summary>
+      <div class="adv__body">
+        <fieldset class="adv-group">
+          <legend>금액 범위 <span class="adv-unit">만원</span></legend>
+          <div class="range-row">
+            <span class="range-row__label">감정가</span>
+            <input id="f-appraisal-min" type="text" inputmode="numeric" placeholder="최소" aria-label="감정가 최소(만원)">
+            <span class="range-row__sep">~</span>
+            <input id="f-appraisal-max" type="text" inputmode="numeric" placeholder="최대" aria-label="감정가 최대(만원)">
+          </div>
+          <div class="range-row">
+            <span class="range-row__label">최저가</span>
+            <input id="f-minprice-min" type="text" inputmode="numeric" placeholder="최소" aria-label="최저가 최소(만원)">
+            <span class="range-row__sep">~</span>
+            <input id="f-minprice-max" type="text" inputmode="numeric" placeholder="최대" aria-label="최저가 최대(만원)">
+          </div>
+        </fieldset>
+
+        <fieldset class="adv-group">
+          <legend>면적 범위 <span class="adv-unit">㎡</span></legend>
+          <div class="range-row">
+            <span class="range-row__label">토지(대지)</span>
+            <input id="f-land-min" type="text" inputmode="decimal" placeholder="최소" aria-label="대지면적 최소(제곱미터)">
+            <span class="range-row__sep">~</span>
+            <input id="f-land-max" type="text" inputmode="decimal" placeholder="최대" aria-label="대지면적 최대(제곱미터)">
+          </div>
+          <div class="range-row">
+            <span class="range-row__label">건물</span>
+            <input id="f-building-min" type="text" inputmode="decimal" placeholder="최소" aria-label="건물면적 최소(제곱미터)">
+            <span class="range-row__sep">~</span>
+            <input id="f-building-max" type="text" inputmode="decimal" placeholder="최대" aria-label="건물면적 최대(제곱미터)">
+          </div>
+          <p class="adv-note">면적 범위를 넣으면 해당 면적이 없는 물건은 결과에서 뺍니다.</p>
+        </fieldset>
+
+        <fieldset class="adv-group">
+          <legend>유찰 횟수</legend>
+          <div class="range-row">
+            <span class="range-row__label">유찰</span>
+            <input id="f-failed-min" type="text" inputmode="numeric" placeholder="최소" aria-label="유찰 횟수 최소">
+            <span class="range-row__sep">~</span>
+            <input id="f-failed-max" type="text" inputmode="numeric" placeholder="최대" aria-label="유찰 횟수 최대">
+          </div>
+          <p class="adv-note">0회 = 신건(첫 매각·입찰). 2회 이상은 유찰로 최저가가 내려간 물건입니다.</p>
+        </fieldset>
+
+        <fieldset class="adv-group">
+          <legend>입찰·매각기일</legend>
+          <div class="range-row">
+            <span class="range-row__label">기간</span>
+            <input id="f-date-from" type="date" aria-label="매각기일 시작일">
+            <span class="range-row__sep">~</span>
+            <input id="f-date-to" type="date" aria-label="매각기일 종료일">
+          </div>
+        </fieldset>
+
+        <fieldset class="adv-group">
+          <legend>자산구분 · 처분방식</legend>
+          <div class="adv-grid">
+            <label class="adv-field" for="f-asset"><span>자산구분</span>
+              <select id="f-asset">
+                <option value="">전체</option>
+                <option value="압류재산">압류재산</option>
+                <option value="기타일반재산">기타일반재산</option>
+                <option value="금융권담보재산">금융권담보재산</option>
+                <option value="국유재산">국유재산</option>
+                <option value="수탁재산">수탁재산</option>
+              </select>
+            </label>
+            <label class="adv-field" for="f-disposal"><span>처분방식</span>
+              <select id="f-disposal">
+                <option value="">전체</option>
+                <option value="매각">매각</option>
+                <option value="임대">임대</option>
+              </select>
+            </label>
+          </div>
+        </fieldset>
+
+        <fieldset class="adv-group">
+          <legend>권리 · 특수조건</legend>
+          <p class="adv-note" id="cond-hint">권리정보는 물건별 등기·임차인 자료가 있을 때만 판정합니다.</p>
+          <div class="cond-grid">
+            <label class="cond-row" for="f-cond-mortgage"><span>근저당</span>
+              <select id="f-cond-mortgage"><option value="">전체</option><option value="y">있음</option><option value="n">없음</option></select></label>
+            <label class="cond-row" for="f-cond-tenant"><span>선순위 임차인(대항력)</span>
+              <select id="f-cond-tenant"><option value="">전체</option><option value="y">있음</option><option value="n">없음</option></select></label>
+            <label class="cond-row" for="f-cond-lien"><span>유치권</span>
+              <select id="f-cond-lien"><option value="">전체</option><option value="y">있음</option><option value="n">없음</option></select></label>
+            <label class="cond-row" for="f-cond-superficies"><span>법정지상권</span>
+              <select id="f-cond-superficies"><option value="">전체</option><option value="y">있음</option><option value="n">없음</option></select></label>
+            <label class="cond-row" for="f-cond-grave"><span>분묘기지권</span>
+              <select id="f-cond-grave"><option value="">전체</option><option value="y">있음</option><option value="n">없음</option></select></label>
+            <label class="cond-row" for="f-cond-share"><span>지분매각</span>
+              <select id="f-cond-share"><option value="">전체</option><option value="y">있음</option><option value="n">없음</option></select></label>
+            <label class="cond-row" for="f-cond-resale"><span>재매각</span>
+              <select id="f-cond-resale"><option value="">전체</option><option value="y">있음</option><option value="n">없음</option></select></label>
+            <label class="cond-row" for="f-cond-illegal"><span>위반건축물</span>
+              <select id="f-cond-illegal"><option value="">전체</option><option value="y">있음</option><option value="n">없음</option></select></label>
+            <label class="cond-row" for="f-cond-farmland"><span>농지취득자격증명</span>
+              <select id="f-cond-farmland"><option value="">전체</option><option value="y">있음</option><option value="n">없음</option></select></label>
+          </div>
+          <label class="adv-check" for="f-include-unknown">
+            <input type="checkbox" id="f-include-unknown" checked>
+            <span>권리정보 미확인 물건 포함</span>
+            <em>온비드 공매처럼 등기 권리정보가 제공되지 않는 물건을 ‘권리 미확인’ 배지와 함께 보여 줍니다. 해제하면 미확인 물건은 결과에서 빠집니다.</em>
+          </label>
+        </fieldset>
+      </div>
+    </details>
+    <div class="filter-summary" id="filter-summary" aria-live="polite"></div>
   </section>
 
   <div class="ad-slot">
@@ -104,6 +221,7 @@
       <p id="result-count" class="small" style="margin:0"></p>
       <span class="small dim">상세 열람은 <b data-gatelimit>3건</b> 남았습니다</span>
     </div>
+    <p class="filter-note" id="filter-note" hidden></p>
     <div id="result-list" aria-live="polite"></div>
   </section>
 
@@ -164,11 +282,11 @@
 
 <div class="stay-bar" id="stay-bar" role="region" aria-label="체류시간 보상 게이지"></div>
 
-<script src="config.js?v=20261214c"></script>
-<script src="assets/auctions-data.js?v=20261214c"></script>
-<script src="assets/core.js?v=20261214c"></script>
-<script src="assets/gate.js?v=20261214c"></script>
-<script src="assets/ads.js?v=20261214c"></script>
-<script src="assets/app.js?v=20261214c"></script>
+<script src="config.js?v=20261215a"></script>
+<script src="assets/auctions-data.js?v=20261215a"></script>
+<script src="assets/core.js?v=20261215a"></script>
+<script src="assets/gate.js?v=20261215a"></script>
+<script src="assets/ads.js?v=20261215a"></script>
+<script src="assets/app.js?v=20261215a"></script>
 </body>
 </html>

@@ -210,7 +210,8 @@ def auto_min_rate(prices: list[float]) -> float | None:
 
 # ---------------------------------------------------------------- 병합
 def merge_items(existing: dict, new_items: list[dict], source: str) -> dict:
-    """같은 출처(kind) 항목은 새 데이터로 교체하고, 샘플은 실제 수집 시 제거."""
+    """같은 출처(kind) 항목은 새 데이터로 교체한다.
+    예전에 만들어진 예시 표기(sourceLabel='샘플(예시) 데이터') 항목이 남아 있으면 함께 걸러낸다."""
     targets = {"onbid": ("onbid",), "court": ("court",)}.get(source, (source,))
     kept = [
         it for it in existing.get("items", [])
@@ -230,9 +231,8 @@ def merge_items(existing: dict, new_items: list[dict], source: str) -> dict:
     items = sorted(by_id.values(), key=lambda x: x.get("auctionDate", "9999-12-31"))
     meta = existing.get("meta", {})
     kinds = {it.get("kind") for it in items}
-    meta["source"] = "sample" if not kinds - {"sample"} else ("mixed" if len(kinds) > 1 else next(iter(kinds)))
-    meta["sourceLabel"] = {"court": "법원경매", "onbid": "온비드 공매", "mixed": "법원경매+공매"}.get(meta["source"], "예시 데이터")
-    meta["sampleCount"] = sum(1 for it in items if it.get("sourceLabel") == "샘플(예시) 데이터")
-    if meta["sampleCount"] == 0:
-        meta.pop("notice", None)
+    meta["source"] = next(iter(kinds)) if len(kinds) == 1 else ("mixed" if len(kinds) > 1 else "")
+    meta["sourceLabel"] = {"court": "법원경매", "onbid": "온비드 공매", "mixed": "법원경매+공매"}.get(meta["source"], "")
+    meta["sampleCount"] = 0
+    meta.pop("notice", None)
     return {"meta": meta, "items": items, "added": added, "total": len(items)}

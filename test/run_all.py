@@ -248,8 +248,7 @@ t('fmtPct', C.fmtPct(69.94) === '69.9%', C.fmtPct(69.94));
 t('fmtDate 요일', C.fmtDate('2026-12-18') === '2026.12.18(금)', C.fmtDate('2026-12-18'));
 t('dday', C.dday('2026-12-18', '2026-12-14') === 'D-4', C.dday('2026-12-18', '2026-12-14'));
 
-var q = C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15, milestones:[60,180,300], rewardPerMilestone:3}, {member:false, used:0, claimed:[]});
-t('게스트 3건', q.limit === 3 && q.remaining === 3, JSON.stringify(q));
+var q = C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15, milestones:[60,180,300], rewardPerMilestone:3}, {member:false, used:0, claimed:[]});t('게스트 3건', q.limit === 3 && q.remaining === 3, JSON.stringify(q));
 var q2 = C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15, milestones:[60,180,300], rewardPerMilestone:3}, {member:true, used:0, claimed:[]});
 t('로그인 6건', q2.limit === 6, q2.limit);
 var q3 = C.computeQuota({guestDailyViews:3, memberDailyViews:6, maxDailyViews:15, milestones:[60,180,300], rewardPerMilestone:3}, {member:true, used:0, claimed:[60,180,300]});
@@ -286,14 +285,37 @@ var rows = [
  {id:'a', kind:'court', court:'서울중앙지방법원', caseNo:'2025타경12345', address:'서울 서초구 반포동', region:{sido:'서울',sigungu:'서초구',dong:'반포동'}, usage:'아파트', area:{land:50,building:84.9}, appraisal:1420000000, minPrice:994000000, minRate:70, failedCount:1, status:'유찰', auctionDate:'2026-12-18', auctionTime:'10:00', courtRoom:'1', deposit:99400000, owner:'김○○', creditor:'은행', rights:{baseRight:'근저당', malsoDate:'2022-09-05', summary:'요약', accepted:[], tenants:[], registry:[], points:[]}, market:{comps:[],note:''}, rent:{monthly:0,vacancy:0}, tags:[], views:3},
  {id:'b', kind:'onbid', court:'온비드', caseNo:'2026-1204-01', address:'부산 해운대구 우동', region:{sido:'부산',sigungu:'해운대구',dong:'우동'}, usage:'오피스텔', area:{land:10,building:40}, appraisal:300000000, minPrice:147000000, minRate:49, failedCount:2, status:'유찰', auctionDate:'2026-12-15', auctionTime:'16:00', courtRoom:'-', deposit:14700000, owner:'이○○', creditor:'세무서', rights:{baseRight:'근저당', malsoDate:'2021-01-01', summary:'요약', accepted:[], tenants:[], registry:[], points:[]}, market:{comps:[],note:''}, rent:{monthly:0,vacancy:0}, tags:[], views:1}
 ];
+/* ---- 상세 조건(금액·면적·유찰·기일·권리) ---- */
+var rr = [
+ {id:'k1', kind:'court', court:'서울중앙지방법원', caseNo:'2025타경1', address:'서울 서초구 반포동', region:{sido:'서울',sigungu:'서초구',dong:'반포동'}, usage:'아파트', area:{land:50,building:84.9}, appraisal:1420000000, minPrice:994000000, minRate:70, failedCount:1, auctionDate:'2026-12-18', rights:{baseRight:'근저당권', malsoDate:'2022-09-05', summary:'근저당권 설정', accepted:[], tenants:[], registry:[{date:'2022-09-05',type:'근저당권',detail:'채권최고액 6억'}], points:[]}, tags:[], view:0},
+ {id:'o1', kind:'onbid', court:'한국자산관리공사(온비드)', caseNo:'2026-1000-1', address:'경기도 화성시 목동 근린생활시설', region:{sido:'경기',sigungu:'화성시',dong:'목동'}, usage:'근린생활시설', area:{land:0,building:487.8}, appraisal:2700000000, minPrice:1800000000, minRate:66.7, failedCount:6, auctionDate:'2026-12-20', rights:{baseRight:'온비드 공고문·등기부등본 확인 필요', malsoDate:'2026-12-20', summary:'온비드 목록 API는 등기 권리관계를 제공하지 않으므로 직접 확인해야 합니다.', accepted:[], tenants:[], registry:[], points:[]}, tags:['기타일반재산','근린생활시설','온비드']}
+];
+t('권리 필터: 근저당 있음(판정)', C.conditionValue(rr[0], 'mortgage') === true, String(C.conditionValue(rr[0], 'mortgage')));
+t('권리 필터: 온비드는 미확인', C.conditionValue(rr[1], 'mortgage') === null, String(C.conditionValue(rr[1], 'mortgage')));
+t('권리 필터: 미확인 기본 포함', C.filterItems(rr, {conds:{mortgage:'y'}, includeUnknown:true}).length === 2, C.filterItems(rr, {conds:{mortgage:'y'}, includeUnknown:true}).length);
+t('권리 필터: 미확인 제외', C.filterItems(rr, {conds:{mortgage:'y'}, includeUnknown:false}).length === 1, C.filterItems(rr, {conds:{mortgage:'y'}, includeUnknown:false}).length);
+t('권리 필터: 없음은 확인된 물건만', C.filterItems(rr, {conds:{mortgage:'n'}, includeUnknown:false}).length === 0, C.filterItems(rr, {conds:{mortgage:'n'}, includeUnknown:false}).length);
+t('금액 범위(감정가)', C.filterItems(rr, {appraisalMin:2000000000}).length === 1, C.filterItems(rr, {appraisalMin:2000000000}).length);
+t('금액 범위(최저가)', C.filterItems(rr, {minPriceMax:1000000000}).length === 1, C.filterItems(rr, {minPriceMax:1000000000}).length);
+t('면적 범위: 면적 없는 물건 제외', C.filterItems(rr, {landMax:1000}).length === 1, C.filterItems(rr, {landMax:1000}).length);
+t('건물면적 범위', C.filterItems(rr, {buildingMin:50}).length === 2, C.filterItems(rr, {buildingMin:50}).length);
+t('유찰 횟수 범위', C.filterItems(rr, {failedMin:2}).length === 1, C.filterItems(rr, {failedMin:2}).length);
+t('매각기일 범위', C.filterItems(rr, {dateFrom:'2026-12-19'}).length === 1, C.filterItems(rr, {dateFrom:'2026-12-19'}).length);
+t('자산구분 필터', C.filterItems(rr, {asset:'기타일반재산'}).length === 1, C.filterItems(rr, {asset:'기타일반재산'}).length);
+t('처분방식 필터', C.filterItems(rr, {disposal:'매각'}).length === 1, C.filterItems(rr, {disposal:'매각'}).length);
+t('농지취득자격증명(용도 파생)', C.conditionValue({usage:'답', rights:{}}, 'farmland') === true);
+t('조건 통계', C.conditionStats(rr).mortgage.yes === 1 && C.conditionStats(rr).mortgage.unknown === 1, JSON.stringify(C.conditionStats(rr).mortgage));
+t('미확인 배지 렌더', C.renderItemCard(rr[1], {unknownIds:{o1:1}}).indexOf('권리 미확인') >= 0);
+t('미확인 상세는 “없음” 단정 안함', C.renderDetail(rr[1], {allowed:true, today:'2026-12-14', quota:C.computeQuota({}, {})}).gated.indexOf('인수하는 권리가 없습니다') === -1);
+t('확인된 물건은 “없음” 표시', C.renderDetail(rr[0], {allowed:true, today:'2026-12-14', quota:C.computeQuota({}, {})}).gated.indexOf('낙찰자가 인수하는 권리가 없습니다') >= 0);
+
 t('필터 건수', C.filterItems(rows, {sido:'서울'}).length === 1);
 t('필터 검색', C.filterItems(rows, {q:'12345'}).length === 1);
 t('필터 용도', C.filterItems(rows, {usage:'오피스텔'}).length === 1);
 t('필터 최저가율', C.filterItems(rows, {maxRate:50}).length === 1);
 t('정렬', C.sortItems(rows, 'date')[0].id === 'b', C.sortItems(rows,'date')[0].id);
 
-var s = C.stats(rows, '2026-12-14');
-t('통계 total', s.total === 2);
+var s = C.stats(rows, '2026-12-14');t('통계 total', s.total === 2);
 t('통계 7일', s.week === 2, s.week);
 t('통계 평균율', s.avgRate === 59.5, s.avgRate);
 t('통계 시도', s.bySido.length === 2, s.bySido.length);
@@ -631,7 +653,7 @@ globalThis.__DATA = DATA;
     scenarios = [
         ("index.html", "home", "?"),
         ("search.html", "search", "?sido=%EC%84%9C%EC%9A%B8"),
-        ("item.html", "item", "?id=2025%ED%83%80%EA%B2%BD12345"),
+        ("item.html", "item", "?id=" + urllib.parse.quote(str(json.loads(data_json)["items"][0]["id"]))),
         ("calendar.html", "calendar", "?date=2026-12-18"),
         ("courts.html", "courts", "?"),
         ("regions.html", "regions", "?"),
@@ -774,6 +796,17 @@ def check_responsive():
         problems.append("CSS 표 가로 스크롤 규칙 없음")
     if "grid-template-columns: repeat(3, 1fr)" not in css:
         problems.append("카드 3열 그리드 없음(데스크톱)")
+    # 가로 흔들림(문서 폭 > 뷰포트) 차단
+    if "overflow-x: clip" not in css:
+        problems.append("CSS 가로 넘침 차단(overflow-x: clip) 없음")
+    if ".claim-row input { min-width: 0; }" not in css:
+        problems.append("CSS 입력 요소 min-width:0 규칙 없음")
+    for page in PAGES:
+        html = read(page)
+        if re.search(r'style="[^"]*grid-template-columns', html):
+            problems.append(f"{page}: 인라인 grid-template-columns (미디어쿼리를 무력화)")
+        if re.search(r'style="[^"]*min-width:\s*(?:[3-9]\d{2}|\d{4,})px', html):
+            problems.append(f"{page}: 인라인 min-width 320px 이상")
     if problems:
         for p in problems[:8]:
             bad("반응형 구조", p)
@@ -860,9 +893,16 @@ def check_data():
         d = json.load(f)
     items = d["items"]
     if len(items) < 20:
-        bad("샘플 건수", f"{len(items)}건 (20건 이상 필요)")
+        bad("물건 건수", f"{len(items)}건 (20건 이상 필요)")
     else:
-        ok(f"샘플 건수 {len(items)}건")
+        ok(f"물건 건수 {len(items)}건")
+    sample_items = [i.get("id") for i in items
+                    if i.get("kind") == "sample"
+                    or "샘플" in str(i.get("sourceLabel", "")) or "예시" in str(i.get("sourceLabel", ""))]
+    if sample_items:
+        bad("예시·더미 물건 잔존", str(sample_items[:5]))
+    else:
+        ok("예시·더미 물건 없음(전부 실데이터)")
     ids = [i["id"] for i in items]
     if len(ids) != len(set(ids)):
         bad("중복 id", str([x for x in ids if ids.count(x) > 1][:5]))
@@ -893,10 +933,10 @@ def check_data():
         warn("지역 다양성", f"{len(sido)}개 시도")
     else:
         ok(f"지역 {len(sido)}개 시도")
-    if d["meta"].get("source") != "sample":
-        warn("meta.source", d["meta"].get("source"))
+    if d["meta"].get("source") == "sample":
+        bad("meta.source", "sample — 예시 데이터 표기가 남아 있음")
     else:
-        ok("meta.source=sample (예시 배너 표시)")
+        ok("meta.source 실데이터 표기 (" + str(d["meta"].get("source")) + ")")
 
     # JS 사본 동기화
     with open(os.path.join(ROOT, "assets", "auctions-data.js"), encoding="utf-8") as f:
@@ -1003,6 +1043,57 @@ def check_site_files():
         warn("package.json", "빌드 단계 없는 정적 사이트여야 함")
 
 
+def check_search_filters():
+    """상세 조건 검색 UI·예시 문구 제거 확인"""
+    html = read("search.html")
+    need_ids = ["adv-panel", "adv-badge", "filter-summary", "cond-hint",
+                "f-appraisal-min", "f-appraisal-max", "f-minprice-min", "f-minprice-max",
+                "f-land-min", "f-land-max", "f-building-min", "f-building-max",
+                "f-failed-min", "f-failed-max", "f-date-from", "f-date-to",
+                "f-asset", "f-disposal", "f-include-unknown", "filter-note"]
+    conds = ["mortgage", "tenant", "lien", "superficies", "grave", "share", "resale", "illegal", "farmland"]
+    need_ids += ["f-cond-" + c for c in conds]
+    missing = [i for i in need_ids if f'id="{i}"' not in html]
+    if missing:
+        bad("상세 조건 필터 입력", ",".join(missing))
+    else:
+        ok(f"상세 조건 필터 입력 {len(need_ids)}개 존재")
+
+    for label in ("감정가", "최저가", "토지(대지)", "건물", "유찰 횟수", "입찰·매각기일",
+                  "자산구분", "처분방식", "권리 · 특수조건", "근저당", "유치권", "법정지상권",
+                  "분묘기지권", "지분매각", "재매각", "위반건축물", "농지취득자격증명",
+                  "권리정보 미확인 물건 포함"):
+        if label not in html:
+            bad("상세 조건 항목 누락", label)
+    ok("상세 조건 항목(금액·면적·유찰·기일·자산·권리) 확인")
+
+    # 예시·더미 관련 문구·스크립트가 남아 있지 않아야 한다
+    banned = ["예시 물건이 보인다면", "사이트 동작 확인용 예시", "예시 데이터"]
+    leaks = []
+    for page in PAGES:
+        body = read(page)
+        for b in banned:
+            if b in body:
+                leaks.append(f"{page}:{b}")
+    for rel in ("assets/app.js", "assets/core.js", "config.js"):
+        body = read(rel)
+        for b in banned:
+            if b in body:
+                leaks.append(f"{rel}:{b}")
+    if leaks:
+        bad("예시 문구 잔존", ", ".join(leaks[:5]))
+    else:
+        ok("예시·더미 문구 0건(HTML·JS)")
+    if os.path.exists(os.path.join(ROOT, "scripts", "make_sample_data.py")):
+        bad("예시 데이터 생성기", "scripts/make_sample_data.py 가 남아 있음")
+    else:
+        ok("예시 데이터 생성기 삭제됨")
+    if "sampleBanner" in read("assets/app.js"):
+        bad("예시 배너 경로", "app.js 에 sampleBanner 가 남아 있음")
+    else:
+        ok("예시 배너 렌더 경로 없음")
+
+
 def main():
     print("▶ 로컬 정적 서버 기동")
     httpd = serve()
@@ -1017,6 +1108,8 @@ def main():
         check_gate()
         print("▶ 반응형 구조 점검")
         check_responsive()
+        print("▶ 상세 조건 검색·예시 문구 점검")
+        check_search_filters()
         print("▶ 페이지 초기화 시뮬레이션")
         check_page_init()
         check_css_coverage()

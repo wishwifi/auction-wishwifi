@@ -119,14 +119,146 @@
       .replace(/'/g, "&#39;");
   }
 
+  /* ---------------------------------------------------------------- 권리·특수조건
+     온비드 목록 API 처럼 등기 권리정보가 내려오지 않는 출처가 있습니다.
+     그런 물건은 '없음'으로 단정하지 않고 null(미확인) 로 돌려줍니다.
+     화면은 미확인 물건을 '권리정보 미확인' 배지와 함께 별도로 세어 보여 줍니다. */
+  var RIGHTS_CONDS = [
+    { key: "mortgage", label: "근저당", kw: ["근저당", "저당권"] },
+    { key: "tenant", label: "선순위 임차인(대항력)", kw: ["대항력", "선순위 임차", "인수 권리"] },
+    { key: "lien", label: "유치권", kw: ["유치권"] },
+    { key: "superficies", label: "법정지상권", kw: ["법정지상권"] },
+    { key: "grave", label: "분묘기지권", kw: ["분묘기지권", "분묘"] },
+    { key: "share", label: "지분매각", kw: ["지분매각", "지분 매각", "지분"] },
+    { key: "resale", label: "재매각", kw: ["재매각"] },
+    { key: "illegal", label: "위반건축물", kw: ["위반건축물", "위반 건축물"] },
+    { key: "farmland", label: "농지취득자격증명", kw: ["농지취득자격증명", "농지 취득"], derive: farmUsage }
+  ];
+
+  var FARM_USAGES = ["전", "답", "과수원"];
+
+  function farmUsage(it) {
+    return FARM_USAGES.indexOf(String(it.usage || "")) >= 0;
+  }
+
+  function condSpec(key) {
+    for (var i = 0; i < RIGHTS_CONDS.length; i++) if (RIGHTS_CONDS[i].key === key) return RIGHTS_CONDS[i];
+    return null;
+  }
+
+  /** 권리 관련 텍스트(등기·임차인·인수권리·체크포인트·태그·주소)를 한 문자열로 */
+  function rightsText(it) {
+    var r = it.rights || {};
+    var parts = [r.baseRight, r.summary, it.address, it.usage, (it.tags || []).join(" ")];
+    (r.registry || []).forEach(function (g) { parts.push(g.type, g.detail); });
+    (r.accepted || []).forEach(function (a) { parts.push(a.type, a.detail); });
+    (r.tenants || []).forEach(function (t) { parts.push(t.name, t.power, t.note); });
+    (r.points || []).forEach(function (p) { parts.push(p); });
+    return parts.join(" ").toLowerCase();
+  }
+
+  /** 등기·임차인 등 구조화된 권리정보가 실제로 있는가 */
+  function rightsKnown(it) {
+    var r = it.rights || {};
+    if (r.verified === false) return false;
+    if (r.verified === true) return true;
+    if ((r.registry || []).length) return true;
+    if ((r.tenants || []).length) return true;
+    if ((r.accepted || []).length) return true;
+    return false;
+  }
+
+  /** 조건값: true(있음) / false(없음) / null(권리정보 미확인) */
+  function conditionValue(it, key) {
+    var spec = condSpec(key);
+    if (!spec) return null;
+    if (spec.derive) return !!spec.derive(it);
+    var text = rightsText(it);
+    for (var i = 0; i < spec.kw.length; i++) {
+      if (text.indexOf(spec.kw[i].toLowerCase()) >= 0) return true;
+    }
+    return rightsKnown(it) ? false : null;
+  }
+
+  function conditionKeys(conds) {
+    conds = conds || {};
+    return Object.keys(conds).filter(function (k) {
+      return (conds[k] === "y" || conds[k] === "n") && !!condSpec(k);
+    });
+  }
+
+  /** 이 물건이 적용된 조건들에서 '미확인'인가 */
+  function unknownForConditions(it, conds) {
+    var keys = conditionKeys(conds);
+    for (var i = 0; i < keys.length; i++) {
+      if (conditionValue(it, keys[i]) === null) return true;
+    }
+    return false;
+  }
+
+  /** 조건별 있음/없음/미확인 건수 */
+  function conditionStats(items) {
+    var out = {};
+    RIGHTS_CONDS.forEach(function (spec) {
+      var row = { label: spec.label, yes: 0, no: 0, unknown: 0 };
+      (items || []).forEach(function (it) {
+        var v = conditionValue(it, spec.key);
+        if (v === true) row.yes += 1;
+        else if (v === false) row.no += 1;
+        else row.unknown += 1;
+      });
+      out[spec.key] = row;
+    });
+    return out;
+  }
+
+  /* 자산구분(온비드 재산유형) — 태그·소유자 표기에서 읽는다. 없으면 "" */
+  var ASSET_TYPES = ["압류재산", "기타일반재산", "금융권담보재산", "국유재산", "수탁재산", "일반재산"];
+
+  function assetType(it) {
+    var tags = it.tags || [];
+    for (var i = 0; i < tags.length; i++) {
+      if (ASSET_TYPES.indexOf(tags[i]) >= 0) return tags[i];
+    }
+    var owner = String(it.owner || "");
+    for (var j = 0; j < ASSET_TYPES.length; j++) {
+      if (owner.indexOf(ASSET_TYPES[j]) >= 0) return ASSET_TYPES[j];
+    }
+    return "";
+  }
+
+  /** 처분방식: 물건에 값이 있으면 그것, 온비드 공매는 수집기가 매각만 받으므로 '매각' */
+  function disposalType(it) {
+    if (it.disposal) return String(it.disposal);
+    if (it.kind === "onbid") return "매각";
+    return "";
+  }
+
   /* ---------------------------------------------------------------- 필터·정렬 */
   function includesText(hay, needle) {
     return String(hay || "").toLowerCase().indexOf(String(needle || "").toLowerCase()) >= 0;
   }
 
+  function bound(v) {
+    if (v === undefined || v === null || v === "") return null;
+    var n = Number(v);
+    return isNaN(n) ? null : n;
+  }
+
   function filterItems(items, f) {
     f = f || {};
+    var aMin = bound(f.appraisalMin), aMax = bound(f.appraisalMax);
+    var pMin = bound(f.minPriceMin), pMax = bound(f.minPriceMax);
+    var lMin = bound(f.landMin), lMax = bound(f.landMax);
+    var bMin = bound(f.buildingMin), bMax = bound(f.buildingMax);
+    var failMin = bound(f.failedMin), failMax = bound(f.failedMax);
+    var from = f.dateFrom || f.from, to = f.dateTo || f.to;
+    var conds = f.conds || {};
+    var keys = conditionKeys(conds);
+    var includeUnknown = f.includeUnknown !== false;
+
     var out = (items || []).filter(function (it) {
+      var i, area;
       if (f.kind && it.kind !== f.kind) return false;
       if (f.sido && it.region.sido !== f.sido) return false;
       if (f.sigungu && it.region.sigungu !== f.sigungu) return false;
@@ -134,10 +266,41 @@
       if (f.court && it.court !== f.court) return false;
       if (f.status && it.status !== f.status) return false;
       if (f.maxRate !== undefined && f.maxRate !== null && f.maxRate !== "" && it.minRate > Number(f.maxRate)) return false;
-      if (f.failedMin !== undefined && f.failedMin !== null && f.failedMin !== "" && it.failedCount < Number(f.failedMin)) return false;
+      if (aMin !== null && Number(it.appraisal) < aMin) return false;
+      if (aMax !== null && Number(it.appraisal) > aMax) return false;
+      if (pMin !== null && Number(it.minPrice) < pMin) return false;
+      if (pMax !== null && Number(it.minPrice) > pMax) return false;
+      if (failMin !== null && Number(it.failedCount) < failMin) return false;
+      if (failMax !== null && Number(it.failedCount) > failMax) return false;
+
+      /* 면적: 한쪽이라도 범위를 걸면 면적이 없는 물건은 제외한다(0㎡ 를 '범위 안'으로 오해하지 않도록) */
+      area = it.area || {};
+      if (lMin !== null || lMax !== null) {
+        if (!(Number(area.land) > 0)) return false;
+        if (lMin !== null && Number(area.land) < lMin) return false;
+        if (lMax !== null && Number(area.land) > lMax) return false;
+      }
+      if (bMin !== null || bMax !== null) {
+        if (!(Number(area.building) > 0)) return false;
+        if (bMin !== null && Number(area.building) < bMin) return false;
+        if (bMax !== null && Number(area.building) > bMax) return false;
+      }
+
+      if (f.asset && assetType(it) !== f.asset) return false;
+      if (f.disposal && disposalType(it) !== f.disposal) return false;
       if (f.minPriceMax && it.minPrice > Number(f.minPriceMax)) return false;
-      if (f.from && it.auctionDate < f.from) return false;
-      if (f.to && it.auctionDate > f.to) return false;
+      if (from && it.auctionDate < from) return false;
+      if (to && it.auctionDate > to) return false;
+
+      for (i = 0; i < keys.length; i++) {
+        var v = conditionValue(it, keys[i]);
+        if (v === null) {
+          if (!includeUnknown) return false;
+          continue;
+        }
+        if (conds[keys[i]] === "y" ? !v : v) return false;
+      }
+
       if (f.q) {
         var hay = [it.caseNo, it.address, it.court, it.usage, it.region.sido, it.region.sigungu, it.region.dong, it.owner, (it.tags || []).join(" ")].join(" ");
         if (!includesText(hay, f.q)) return false;
@@ -511,12 +674,13 @@
     opts = opts || {};
     var today = opts.today || todayIso();
     var href = "item.html?id=" + encodeURIComponent(it.id);
+    var unknown = (opts.unknownIds && opts.unknownIds[it.id]) ? '<span class="badge badge--unknown">권리 미확인</span>' : "";
     return '' +
       '<article class="item-card">' +
         '<a class="item-card__link" href="' + href + '">' +
           '<div class="item-card__top">' +
             '<span class="item-card__local">' + escapeHtml(it.region.sido + " " + it.region.sigungu) + "</span>" +
-            '<span class="badges">' + badgeFor(it, today) + "</span>" +
+            '<span class="badges">' + badgeFor(it, today) + unknown + "</span>" +
           "</div>" +
           '<h3 class="item-card__title">' + escapeHtml(it.usage) + " " + escapeHtml(it.area.building || it.area.land) + "㎡" +
             (it.area.building && it.area.land ? '<span class="dim"> 대지 ' + it.area.land + "㎡</span>" : "") +
@@ -539,7 +703,10 @@
   }
 
   function renderItemCards(items, opts) {
-    if (!items || !items.length) return '<p class="empty">조건에 맞는 물건이 없습니다. 필터를 바꿔 보세요.</p>';
+    opts = opts || {};
+    if (!items || !items.length) {
+      return '<p class="empty">' + escapeHtml(opts.emptyMessage || "조건에 맞는 물건이 없습니다. 필터를 바꿔 보세요.") + "</p>";
+    }
     return '<div class="cards">' + items.map(function (it) { return renderItemCard(it, opts); }).join("") + "</div>";
   }
 
@@ -624,19 +791,27 @@
 
   function renderRights(it) {
     var r = rightsRows(it);
+    var known = rightsKnown(it);
     var acceptedTotal = r.accepted.reduce(function (s, a) { return s + (a.amount || 0); }, 0);
     var tenantHtml = r.tenants.length ? r.tenants.map(function (t) {
       return '<li class="tenant"><div class="tenant__head"><b>' + escapeHtml(t.name) + "</b>" +
         '<span class="tag ' + (t.power.indexOf("없음") >= 0 ? "tag--ok" : "tag--warn") + '">' + escapeHtml(t.power) + "</span></div>" +
         '<p class="tenant__line">보증금 ' + fmtWon(t.deposit) + " · 전입 " + fmtDate(t.moveIn) + "</p>" +
         '<p class="tenant__note">' + escapeHtml(t.note) + "</p></li>";
-    }).join("") : '<li class="tenant tenant--none">전입세대·임차인 없음(공실) — 명도 부담이 없습니다.</li>';
+    }).join("") : (known
+      ? '<li class="tenant tenant--none">전입세대·임차인 없음(공실) — 명도 부담이 없습니다.</li>'
+      : '<li class="tenant tenant--none">임차인·점유 현황이 제공되지 않는 물건입니다. 현황조사서·매각물건명세서로 직접 확인하세요.</li>');
 
-    var acceptedHtml = r.accepted.length
-      ? '<ul class="accepted">' + r.accepted.map(function (a) {
-          return "<li><b>" + escapeHtml(a.type) + "</b> " + fmtWon(a.amount) + '<span class="dim"> ' + escapeHtml(a.detail || "") + "</span></li>";
-        }).join("") + "</ul>"
-      : '<p class="ok-line">낙찰자가 인수하는 권리가 없습니다.</p>';
+    var acceptedHtml;
+    if (r.accepted.length) {
+      acceptedHtml = '<ul class="accepted">' + r.accepted.map(function (a) {
+        return "<li><b>" + escapeHtml(a.type) + "</b> " + fmtWon(a.amount) + '<span class="dim"> ' + escapeHtml(a.detail || "") + "</span></li>";
+      }).join("") + "</ul>";
+    } else if (known) {
+      acceptedHtml = '<p class="ok-line">낙찰자가 인수하는 권리가 없습니다.</p>';
+    } else {
+      acceptedHtml = '<p class="warn-line">인수 권리 정보가 제공되지 않았습니다. “없음”으로 단정할 수 없으니 등기부등본(말소사항 포함)으로 직접 확인하세요.</p>';
+    }
 
     return '<div class="rights">' +
       '<div class="rights__base"><span class="lbl">말소기준권리</span><b>' + escapeHtml(r.baseRight) + "</b>" +
@@ -644,29 +819,34 @@
       '<p class="rights__summary">' + escapeHtml(r.summary) + "</p>" +
       '<h3 class="h3">인수되는 권리' + (acceptedTotal ? ' <span class="dim">(합계 ' + fmtWon(acceptedTotal) + ")</span>" : "") + "</h3>" + acceptedHtml +
       '<h3 class="h3">임차인·점유 현황</h3><ul class="tenants">' + tenantHtml + "</ul>" +
-      '<h3 class="h3">등기부 요약</h3><div class="table-wrap"><table class="table table--sm"><thead><tr><th>접수일</th><th>권리</th><th>내용</th></tr></thead><tbody>' +
-        r.registry.map(function (g) {
-          return "<tr><td>" + escapeHtml(g.date) + "</td><td>" + escapeHtml(g.type) + "</td><td>" + escapeHtml(g.detail) + "</td></tr>";
-        }).join("") + "</tbody></table></div>" +
+      '<h3 class="h3">등기부 요약</h3>' + (r.registry.length
+        ? '<div class="table-wrap"><table class="table table--sm"><thead><tr><th>접수일</th><th>권리</th><th>내용</th></tr></thead><tbody>' +
+          r.registry.map(function (g) {
+            return "<tr><td>" + escapeHtml(g.date) + "</td><td>" + escapeHtml(g.type) + "</td><td>" + escapeHtml(g.detail) + "</td></tr>";
+          }).join("") + "</tbody></table></div>"
+        : '<p class="empty">등기부 요약이 제공되지 않는 물건입니다. 등기사항전부증명서(말소사항 포함)를 직접 발급해 확인하세요.</p>') +
       '<h3 class="h3">입찰 전 체크포인트</h3><ul class="checks">' + r.points.map(function (p) { return "<li>" + escapeHtml(p) + "</li>"; }).join("") + "</ul>" +
       "</div>";
   }
 
   function renderMarket(it) {
     var m = it.market || { comps: [], note: "" };
-    var rows = (m.comps || []).map(function (c) {
+    var comps = m.comps || [];
+    if (!comps.length) {
+      return '<div class="market"><p class="empty">' + escapeHtml(m.note || "이 물건의 실거래 비교 자료가 없습니다.") + "</p></div>";
+    }
+    var rows = comps.map(function (c) {
       return "<tr><td>" + escapeHtml(c.name) + "</td><td>" + escapeHtml(c.area) + "㎡</td><td>" + fmtWon(c.price) + "</td><td>" + escapeHtml(c.when || c.date || "") + "</td><td>" + escapeHtml(c.gap || "") + "</td></tr>";
     }).join("");
     return '<div class="market">' +
       '<div class="table-wrap"><table class="table table--sm"><thead><tr><th>비교 물건</th><th>면적</th><th>거래가</th><th>시점</th><th>대비</th></tr></thead><tbody>' + rows + "</tbody></table></div>" +
-      '<p class="small mt-8">' + escapeHtml(m.note) + "</p>" +
-      '<p class="small dim">※ 비교 시세는 참고용 예시입니다. 국토교통부 실거래가 공개시스템에서 직접 확인하세요.</p>' +
+      (m.note ? '<p class="small mt-8">' + escapeHtml(m.note) + "</p>" : "") +
       "</div>";
   }
 
   function renderDistributionMini(it) {
     var rent = it.rent || { monthly: 0, vacancy: 0 };
-    if (!rent.monthly) return '<p class="small">임대 수익이 없는 물건입니다(나대지 등).</p>';
+    if (!rent.monthly) return '<p class="small">월 임대료 자료가 없습니다(공실이거나 임대 자료 미제공). 수익률은 <a href="calculators.html">계산기</a>에서 직접 입력해 보세요.</p>';
     var inv = it.minPrice * 1.05;
     var y = calcLoan({ investment: inv, loan: inv * 0.6, rate: 4.6, monthlyRent: rent.monthly, vacancyRate: (rent.vacancy || 0) * 100, monthlyOpex: rent.monthly * 0.12 });
     return '<div class="mini-kv">' +
@@ -778,8 +958,8 @@
         '<p class="rights__summary">' + escapeHtml(r.summary) + "</p>" +
       "</div>" +
       '<div class="kv-grid">' +
-        '<div><span>인수되는 권리</span><b>' + (r.accepted.length ? fmtWon(acceptedTotal) : "없음") + "</b></div>" +
-        '<div><span>임차인</span><b>' + (r.tenants.length ? r.tenants.length + "명" : "없음") + "</b></div>" +
+        '<div><span>인수되는 권리</span><b>' + (r.accepted.length ? fmtWon(acceptedTotal) : (rightsKnown(it) ? "없음" : "미확인")) + "</b></div>" +
+        '<div><span>임차인</span><b>' + (r.tenants.length ? r.tenants.length + "명" : (rightsKnown(it) ? "없음" : "미확인")) + "</b></div>" +
         '<div><span>명도 난이도</span><b>' + escapeHtml(evictionLevel(it)) + "</b></div>" +
         '<div><span>예상 임대료</span><b>' + ((it.rent && it.rent.monthly) ? fmtWon(it.rent.monthly) + "/월" : "-") + "</b></div>" +
       "</div></div>";
@@ -802,7 +982,8 @@
     if (t.indexOf("명도 난이도 높음") >= 0) return "높음(소유자 점유)";
     if (t.indexOf("인수 권리") >= 0) return "보통(임차인 협의)";
     if (it.rights && it.rights.tenants && it.rights.tenants.length) return "보통(배당 후 이사)";
-    return "낮음(공실)";
+    if (rightsKnown(it)) return "낮음(공실)";
+    return "미확인(권리정보 없음)";
   }
 
   return {
@@ -823,6 +1004,16 @@
     dday: dday,
     escapeHtml: escapeHtml,
     filterItems: filterItems,
+    RIGHTS_CONDS: RIGHTS_CONDS,
+    ASSET_TYPES: ASSET_TYPES,
+    conditionValue: conditionValue,
+    conditionKeys: conditionKeys,
+    conditionStats: conditionStats,
+    unknownForConditions: unknownForConditions,
+    rightsKnown: rightsKnown,
+    rightsText: rightsText,
+    assetType: assetType,
+    disposalType: disposalType,
     sortItems: sortItems,
     SORTS: SORTS,
     groupBy: groupBy,

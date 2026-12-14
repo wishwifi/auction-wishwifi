@@ -62,11 +62,11 @@ window.AUCTION_CONFIG = {
   },
 
   /* --- 데이터 -----------------------------------------------------------
-     수집기가 돌기 전에는 data/auctions.json 의 샘플 데이터를 씁니다. */
+     수집된 실제 물건만 씁니다. data/auctions.json 이 비어 있으면
+     임시·예시 물건을 채우지 않고 “아직 수집된 물건이 없습니다” 안내를 보입니다. */
   data: {
     url: "data/auctions.json",
-    fallback: "assets/auctions-data.js",
-    sampleNotice: true
+    fallback: "assets/auctions-data.js"
   },
 
   /* --- 카카오 -----------------------------------------------------------

@@ -10,7 +10,7 @@
 | 항목 | 상태 |
 |---|---|
 | 정적 사이트 | ✅ 완성 (`work/auction-wishwifi/`) |
-| 샘플 데이터 26건 | ✅ 포함 (법원경매 20 + 온비드 6) — 화면 상단에 예시 데이터 한 줄 고지 |
+| 온비드 실데이터 2,732건 | ✅ 수집 완료(`data/auctions.json`, 예시·더미 물건 없음) |
 | 열람 게이트(비로그인 3 / 로그인 6 + 체류 보상 / 최대 15) | ✅ 로컬 모드로 동작 |
 | 관리자 무제한 열람(`profiles.role = 'admin'`) | ✅ 서버 검증 (화면에 관리자 전환 버튼 없음) |
 | Supabase 연동 | ⬜ `config.js` 에 URL·Key 입력 + `schema.sql` 실행 필요 |
@@ -47,7 +47,6 @@ work/auction-wishwifi/
 │  └─ icons/             PWA 아이콘 192·512·maskable
 ├─ supabase/schema.sql   ★ 테이블·RLS·RPC (하루 15건 상한 포함)
 ├─ scripts/
-│  ├─ make_sample_data.py     샘플 26건 생성기
 │  ├─ build_web_data.py       JSON → JS 사본
 │  ├─ make_icons.py           아이콘 생성
 │  ├─ common.py               공용(비식별화·병합)
@@ -219,7 +218,7 @@ GitHub Actions 에서 돌리려면 저장소 → Settings → Secrets → Action
    → 소유자·임차인 이름은 저장 전에 `김○○` 로 자동 마스킹되고,
    주민등록번호·전화번호 패턴도 제거됩니다.
 
-### 2026-12-14 확인 결과 — 실데이터는 아직 0건
+### 2026-12-15 상태 — 예시 물건 제거, 온비드 실데이터 2,732건
 
 | 소스 | 확인한 사실 |
 |---|---|
@@ -227,10 +226,11 @@ GitHub Actions 에서 돌리려면 저장소 → Settings → Secrets → Action
 | 온비드 웹(onbid.co.kr) | 목록이 JS 로 그려지고 접속 시 로그인·대기 페이지로 리다이렉트 — HTML 만으로는 파싱 불가 |
 | 법원경매정보(courtauction.go.kr) | WebSquare SPA(`/pgj/index.on`)라 서버가 목록 HTML 을 주지 않음. robots.txt 도 제공되지 않고, 수집기로 요청하면 HTTP 500 |
 
-그래서 지금 화면은 `data/auctions.json` 의 예시 26건이며, 상단에
-`지금 보이는 물건은 사이트 동작 확인용 예시입니다` 한 줄을 표시합니다.
-실제 물건을 채우면 `data/auctions.json` 의 `meta.source` 가 `sample` 이 아니게 되어
-이 고지가 자동으로 `데이터 기준 …` 으로 바뀝니다.
+예시·더미 물건 생성기(`make_sample_data.py`)와 화면의 예시 고지는 삭제했습니다.
+`data/auctions.json` 이 비어 있으면 “아직 수집된 물건이 없습니다” 안내만 표시하고
+임시 물건을 대신 채우지 않습니다. 현재는 온비드 공매 2,732건이 들어 있습니다.
+온비드 목록 API 는 등기 권리관계를 주지 않으므로, 검색의 권리·특수조건 필터는
+미확인 물건을 “권리 미확인” 배지로 함께 보여 주고 `권리정보 미확인 물건 포함` 체크로 벗길 수 있습니다.
 
 ---
 

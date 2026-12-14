@@ -20,6 +20,21 @@
   }
 
   /* ------------------------------------------------------------ 데이터 */
+  function isSampleItem(it) {
+    if (!it) return true;
+    if (it.kind === "sample") return true;
+    var label = String(it.sourceLabel || "");
+    return label.indexOf("샘플") >= 0 || label.indexOf("예시") >= 0;
+  }
+
+  /** 예시·더미 물건은 어떤 경우에도 화면에 올리지 않는다 */
+  function cleanData(d) {
+    if (!d || !Array.isArray(d.items)) return null;
+    var meta = d.meta || {};
+    if (meta.source === "sample") meta.source = "";
+    return { meta: meta, items: d.items.filter(function (it) { return !isSampleItem(it); }) };
+  }
+
   function loadData() {
     var url = (CFG.data && CFG.data.url) || "data/auctions.json";
     return fetch(url, { cache: "no-store" })
@@ -27,24 +42,24 @@
         if (!r.ok) throw new Error("HTTP " + r.status);
         return r.json();
       })
-      .catch(function () {
-        if (window.AUCTION_DATA) return window.AUCTION_DATA;
-        return { meta: { source: "none", count: 0 }, items: [] };
-      })
+      .then(function (d) { return cleanData(d); })
+      .catch(function () { return null; })
       .then(function (d) {
+        if (!d) d = cleanData(window.AUCTION_DATA);
+        if (!d) d = { meta: {}, items: [] };
         state.data = d;
-        state.items = (d.items || []).slice();
+        state.items = d.items.slice();
         state.meta = d.meta || {};
         return d;
       });
   }
 
-  function sampleBanner() {
+  /* 데이터 고지: 예시 배너 없이, 수집 기준·빈 상태만 알린다 */
+  function dataNotice() {
     var el = $("data-note");
     if (!el) return;
-    if (state.meta.source === "sample") {
-      el.innerHTML = '<p class="data-note"><span class="data-note__dot" aria-hidden="true"></span>' +
-        '<span>지금 보이는 물건은 사이트 동작 확인용 예시입니다. 실제 입찰 전 법원경매정보·온비드에서 사건번호로 확인하세요.</span></p>';
+    if (!state.items.length) {
+      el.innerHTML = '<div class="banner banner--info">아직 수집된 물건이 없습니다. 온비드·법원경매 수집기가 실행되면 물건이 자동으로 채워집니다.</div>';
       el.hidden = false;
     } else if (state.meta.updatedAt) {
       el.innerHTML = '<div class="banner banner--info">데이터 기준 ' + C.fmtDate(state.meta.updatedAt.slice(0, 10)) +
@@ -87,6 +102,14 @@
 
   /* ------------------------------------------------------------ 홈 */
   function initHome() {
+    if (!state.items.length) {
+      var msg = '<p class="empty">아직 수집된 물건이 없습니다. 온비드·법원경매 수집기가 실행되면 자동으로 채워집니다.</p>';
+      ["home-stats", "home-upcoming", "home-popular", "home-new", "home-regions", "home-courts", "home-day-list"].forEach(function (id) { setHtml(id, msg); });
+      setHtml("home-cal-month", "기일 없음");
+      setHtml("home-calendar", "");
+      setHtml("home-day-title", "매각기일 없음");
+      return;
+    }
     var s = C.stats(state.items, state.today);
     setHtml("home-stats", C.renderStats(s, state.today));
 
@@ -131,6 +154,77 @@
   }
 
   /* ------------------------------------------------------------ 검색 */
+  /* 상세 조건(감정가·최저가·면적·유찰·기일·자산구분·처분방식) 입력 id */
+  var ADV_IDS = {
+    appraisalMin: "f-appraisal-min", appraisalMax: "f-appraisal-max",
+    minPriceMin: "f-minprice-min", minPriceMax: "f-minprice-max",
+    landMin: "f-land-min", landMax: "f-land-max",
+    buildingMin: "f-building-min", buildingMax: "f-building-max",
+    failedMin: "f-failed-min", failedMax: "f-failed-max",
+    dateFrom: "f-date-from", dateTo: "f-date-to",
+    asset: "f-asset", disposal: "f-disposal"
+  };
+
+  var PAGE_STEP = 60;
+
+  function numOrNull(v) {
+    var s = String(v === null || v === undefined ? "" : v).replace(/[^0-9.\-]/g, "");
+    if (!s) return null;
+    var n = Number(s);
+    return isNaN(n) ? null : n;
+  }
+
+  /** 만원 단위 입력 → 원 */
+  function manToWon(v) {
+    var n = numOrNull(v);
+    return n === null ? null : Math.round(n * 10000);
+  }
+
+  function parseConds(raw) {
+    var out = {};
+    String(raw || "").split(",").forEach(function (pair) {
+      var p = pair.split(":");
+      if (p.length !== 2) return;
+      var k = p[0].trim(), v = p[1].trim();
+      if (!k || (v !== "y" && v !== "n")) return;
+      out[k] = v;
+    });
+    return out;
+  }
+
+  function serialConds(conds) {
+    return Object.keys(conds).filter(function (k) { return conds[k] === "y" || conds[k] === "n"; })
+      .map(function (k) { return k + ":" + conds[k]; }).join(",");
+  }
+
+  function condSpecByKey(key) {
+    var list = C.RIGHTS_CONDS || [];
+    for (var i = 0; i < list.length; i++) if (list[i].key === key) return list[i];
+    return { key: key, label: key };
+  }
+
+  /** 구간 표기: 최소=최대여도 되는 경우 값을 하나로 */
+  function rangeText(min, max, unit) {
+    var hasMin = min !== "" && min !== null && min !== undefined;
+    var hasMax = max !== "" && max !== null && max !== undefined;
+    if (hasMin && hasMax) return (String(min) === String(max) ? min : min + "~" + max) + unit;
+    if (hasMin) return min + unit + " 이상";
+    return max + unit + " 이하";
+  }
+
+  /** 만원 단위 입력값 → 보기 좋은 금액(예: 30000 → 3억원) */
+  function wonLabel(v) {
+    var n = manToWon(v);
+    return n === null ? "" : C.fmtWon(n);
+  }
+
+  function wonRangeText(min, max) {
+    if ((min === "" || min === null) && (max === "" || max === null)) return "";
+    if (min !== "" && min !== null && max !== "" && max !== null) return wonLabel(min) + "~" + wonLabel(max);
+    if (min !== "" && min !== null) return wonLabel(min) + " 이상";
+    return wonLabel(max) + " 이하";
+  }
+
   function initSearch() {
     var f = {
       q: qs("q") || "",
@@ -139,9 +233,20 @@
       usage: qs("usage") || "",
       kind: qs("kind") || "",
       sort: qs("sort") || "date",
-      maxRate: qs("maxRate") || ""
+      maxRate: qs("maxRate") || "",
+      appraisalMin: qs("am") || "", appraisalMax: qs("aM") || "",
+      minPriceMin: qs("pm") || "", minPriceMax: qs("pM") || "",
+      landMin: qs("lm") || "", landMax: qs("lM") || "",
+      buildingMin: qs("bm") || "", buildingMax: qs("bM") || "",
+      failedMin: qs("fm") || "", failedMax: qs("fM") || "",
+      dateFrom: qs("df") || "", dateTo: qs("dt") || "",
+      asset: qs("asset") || "", disposal: qs("disp") || "",
+      conds: parseConds(qs("cond")),
+      includeUnknown: qs("unk") !== "0"
     };
-    var sidoSel = $("f-sido"), usageSel = $("f-usage"), courtSel = $("f-court"), kindSel = $("f-kind"), sortSel = $("f-sort"), rateSel = $("f-rate"), qInput = $("f-q");
+
+    var sidoSel = $("f-sido"), usageSel = $("f-usage"), courtSel = $("f-court"),
+      kindSel = $("f-kind"), sortSel = $("f-sort"), rateSel = $("f-rate"), qInput = $("f-q");
 
     fillSelect(sidoSel, uniq(state.items.map(function (i) { return i.region.sido; })), "지역 전체", f.sido);
     fillSelect(usageSel, uniq(state.items.map(function (i) { return i.usage; })), "용도 전체", f.usage);
@@ -151,41 +256,217 @@
     if (rateSel) rateSel.value = f.maxRate;
     if (qInput) qInput.value = f.q;
 
-    function render() {
-      var list = C.filterItems(state.items, {
-        q: f.q, sido: f.sido, court: f.court, usage: f.usage, kind: f.kind,
-        maxRate: f.maxRate === "" ? null : Number(f.maxRate)
+    /* --- 상세 조건 입력값 복원 --- */
+    Object.keys(ADV_IDS).forEach(function (key) {
+      var el = $(ADV_IDS[key]);
+      if (el) el.value = f[key] === null || f[key] === undefined ? "" : String(f[key]);
+    });
+    var unknownBox = $("f-include-unknown");
+    if (unknownBox) unknownBox.checked = f.includeUnknown;
+    (C.RIGHTS_CONDS || []).forEach(function (spec) {
+      var el = $("f-cond-" + spec.key);
+      if (el) el.value = f.conds[spec.key] || "";
+    });
+
+    var adv = $("adv-panel");
+    var hasAdv = Object.keys(ADV_IDS).some(function (k) { return f[k] !== ""; }) ||
+      C.conditionKeys(f.conds).length > 0 || !f.includeUnknown;
+    if (adv && hasAdv) adv.open = true;
+
+    /* --- 선택지에 실제 건수를 붙여, 데이터에 없는 값이 0건임을 보이게 한다 --- */
+    function annotate(sel, counterFn) {
+      if (!sel || !sel.options) return;
+      var counts = {};
+      state.items.forEach(function (it) {
+        var v = counterFn(it);
+        if (!v) return;
+        counts[v] = (counts[v] || 0) + 1;
       });
-      list = C.sortItems(list, f.sort);
-      var s = C.stats(list, state.today);
-      setHtml("result-count", '<b>' + C.fmtNum(list.length) + "</b>건" +
-        (list.length ? " · 평균 최저가율 <b>" + C.fmtPct(s.avgRate) + "</b> · 신건 <b>" + s.newCount + "</b>건" : ""));
-      setHtml("result-list", C.renderItemCards(list, { today: state.today }));
-      setHtml("result-summary", list.length ? C.renderBars(s.bySido.slice(0, 8), { href: "search.html" }) : "");
-      updateUrl({ q: f.q, sido: f.sido, court: f.court, usage: f.usage, kind: f.kind, sort: f.sort === "date" ? "" : f.sort, maxRate: f.maxRate });
+      for (var i = 0; i < sel.options.length; i++) {
+        var opt = sel.options[i];
+        if (!opt.value) continue;
+        var base = opt.value;
+        opt.textContent = base + " (" + C.fmtNum(counts[base] || 0) + "건)";
+      }
+    }
+    annotate($("f-asset"), C.assetType);
+    annotate($("f-disposal"), C.disposalType);
+
+    function criteria() {
+      return {
+        q: f.q, sido: f.sido, court: f.court, usage: f.usage, kind: f.kind,
+        maxRate: f.maxRate === "" ? null : Number(f.maxRate),
+        appraisalMin: manToWon(f.appraisalMin), appraisalMax: manToWon(f.appraisalMax),
+        minPriceMin: manToWon(f.minPriceMin), minPriceMax: manToWon(f.minPriceMax),
+        landMin: numOrNull(f.landMin), landMax: numOrNull(f.landMax),
+        buildingMin: numOrNull(f.buildingMin), buildingMax: numOrNull(f.buildingMax),
+        failedMin: numOrNull(f.failedMin), failedMax: numOrNull(f.failedMax),
+        dateFrom: f.dateFrom, dateTo: f.dateTo,
+        asset: f.asset, disposal: f.disposal,
+        conds: f.conds, includeUnknown: f.includeUnknown
+      };
+    }
+
+    var shown = PAGE_STEP;
+    var last = null;
+
+    function activeAdvLabels() {
+      var parts = [];
+      if (f.appraisalMin !== "" || f.appraisalMax !== "") parts.push("감정가 " + wonRangeText(f.appraisalMin, f.appraisalMax));
+      if (f.minPriceMin !== "" || f.minPriceMax !== "") parts.push("최저가 " + wonRangeText(f.minPriceMin, f.minPriceMax));
+      if (f.landMin !== "" || f.landMax !== "") parts.push("대지 " + rangeText(f.landMin, f.landMax, "㎡"));
+      if (f.buildingMin !== "" || f.buildingMax !== "") parts.push("건물 " + rangeText(f.buildingMin, f.buildingMax, "㎡"));
+      if (f.failedMin !== "" || f.failedMax !== "") parts.push("유찰 " + rangeText(f.failedMin, f.failedMax, "회"));
+      if (f.dateFrom !== "" || f.dateTo !== "") parts.push("기일 " + rangeText(f.dateFrom, f.dateTo, ""));
+      if (f.asset) parts.push("자산 " + f.asset);
+      if (f.disposal) parts.push("처분 " + f.disposal);
+      C.conditionKeys(f.conds).forEach(function (k) {
+        parts.push(condSpecByKey(k).label + (f.conds[k] === "y" ? " 있음" : " 없음"));
+      });
+      return parts;
+    }
+
+    function paintFilterSummary() {
+      var parts = activeAdvLabels();
+      var badge = $("adv-badge");
+      if (badge) {
+        badge.textContent = parts.length ? parts.length + "개 적용" : "";
+        badge.hidden = !parts.length;
+      }
+      var sum = $("filter-summary");
+      if (sum) {
+        sum.innerHTML = parts.length
+          ? parts.map(function (p) { return '<span class="filter-chip">' + C.escapeHtml(p) + "</span>"; }).join("")
+          : '<span class="dim">상세 조건 없음 — 수집된 물건 전체를 보고 있습니다.</span>';
+      }
+      var hint = $("cond-hint");
+      if (hint) {
+        var known = state.items.filter(function (it) { return C.rightsKnown(it); }).length;
+        hint.innerHTML = "등기 권리정보가 확인되는 물건 <b>" + C.fmtNum(known) + "</b>건 · 미확인 <b>" +
+          C.fmtNum(state.items.length - known) + "</b>건. 미확인 물건은 ‘있음/없음’을 단정하지 않고 <b>권리 미확인</b> 배지로 함께 보여 줍니다.";
+      }
+    }
+
+    function paint() {
+      if (!last) return;
+      var list = last.list, total = list.length;
+      var slice = list.slice(0, shown);
+      var s = last.stats;
+      var countHtml = "<b>" + C.fmtNum(total) + "</b>건";
+      if (total) {
+        countHtml += " · 평균 최저가율 <b>" + C.fmtPct(s.avgRate) + "</b> · 신건 <b>" + C.fmtNum(s.newCount) + "</b>건";
+        if (last.unknownCount) countHtml += ' · <span class="dim">권리 미확인 <b>' + C.fmtNum(last.unknownCount) + "</b>건 포함</span>";
+      }
+      setHtml("result-count", countHtml);
+      var emptyMsg = state.items.length
+        ? "조건에 맞는 물건이 없습니다. 범위를 넓히거나 조건을 지워 보세요."
+        : "아직 수집된 물건이 없습니다. 수집기가 실행되면 물건이 채워집니다.";
+      setHtml("result-list", C.renderItemCards(slice, {
+        today: state.today,
+        unknownIds: last.unknownIds,
+        emptyMessage: emptyMsg
+      }) + (total > shown
+        ? '<div class="more"><button type="button" class="btn btn-ghost" data-more="1">더 보기 — 남은 ' + C.fmtNum(total - shown) + "건</button></div>"
+        : ""));
+      setHtml("result-summary", total ? C.renderBars(s.bySido.slice(0, 8), { href: "search.html" }) : "");
+      var note = $("filter-note");
+      if (note) {
+        if (last.activeKeys.length && total && last.unknownCount === total) {
+          note.innerHTML = "선택한 권리조건을 <b>정밀 확인한 물건이 0건</b>입니다. 아래 결과는 모두 <b>권리 미확인</b> 물건(등기·임차인 자료가 없는 온비드 공매 등)입니다. “미확인 물건 포함”을 해제하면 미확인 결과가 빠집니다.";
+          note.hidden = false;
+        } else {
+          note.hidden = true;
+          note.innerHTML = "";
+        }
+      }
+      paintFilterSummary();
+    }
+
+    function render(resetPage) {
+      if (resetPage !== false) shown = PAGE_STEP;
+      var list = C.sortItems(C.filterItems(state.items, criteria()), f.sort);
+      var activeKeys = C.conditionKeys(f.conds);
+      var unknownIds = {}, unknownCount = 0;
+      if (activeKeys.length && f.includeUnknown) {
+        list.forEach(function (it) {
+          if (C.unknownForConditions(it, f.conds)) { unknownIds[it.id] = 1; unknownCount += 1; }
+        });
+      }
+      last = { list: list, stats: C.stats(list, state.today), unknownIds: unknownIds, unknownCount: unknownCount, activeKeys: activeKeys };
+      paint();
+      updateUrl({
+        q: f.q, sido: f.sido, court: f.court, usage: f.usage, kind: f.kind,
+        sort: f.sort === "date" ? "" : f.sort, maxRate: f.maxRate,
+        am: f.appraisalMin, aM: f.appraisalMax,
+        pm: f.minPriceMin, pM: f.minPriceMax,
+        lm: f.landMin, lM: f.landMax,
+        bm: f.buildingMin, bM: f.buildingMax,
+        fm: f.failedMin, fM: f.failedMax,
+        df: f.dateFrom, dt: f.dateTo,
+        asset: f.asset, disp: f.disposal,
+        cond: serialConds(f.conds), unk: f.includeUnknown ? "" : "0"
+      });
     }
 
     function bind(el, key) {
       if (!el) return;
-      el.addEventListener("change", function () {
-        f[key] = el.value;
-        render();
-      });
+      el.addEventListener("change", function () { f[key] = el.value; render(); });
     }
     bind(sidoSel, "sido"); bind(usageSel, "usage"); bind(courtSel, "court");
     bind(kindSel, "kind"); bind(sortSel, "sort"); bind(rateSel, "maxRate");
-    if (qInput) {
-      qInput.addEventListener("input", function () { f.q = qInput.value; render(); });
-    }
+    if (qInput) qInput.addEventListener("input", function () { f.q = qInput.value; render(); });
+
+    /* 상세 조건: 숫자·날짜 입력은 입력 즉시 반영 */
+    Object.keys(ADV_IDS).forEach(function (key) {
+      var el = $(ADV_IDS[key]);
+      if (!el) return;
+      el.addEventListener("input", function () { f[key] = el.value; render(); });
+      el.addEventListener("change", function () { f[key] = el.value; render(); });
+    });
+
+    (C.RIGHTS_CONDS || []).forEach(function (spec) {
+      var el = $("f-cond-" + spec.key);
+      if (!el) return;
+      el.addEventListener("change", function () {
+        if (el.value === "y" || el.value === "n") f.conds[spec.key] = el.value;
+        else delete f.conds[spec.key];
+        render();
+      });
+    });
+
+    if (unknownBox) unknownBox.addEventListener("change", function () {
+      f.includeUnknown = !!unknownBox.checked;
+      render();
+    });
+
     var form = $("search-form");
     if (form) form.addEventListener("submit", function (e) { e.preventDefault(); f.q = qInput ? qInput.value : ""; render(); });
 
+    var listEl = $("result-list");
+    if (listEl) listEl.addEventListener("click", function (ev) {
+      var t = ev.target;
+      while (t && t !== listEl && !(t.getAttribute && t.getAttribute("data-more"))) t = t.parentNode;
+      if (t && t !== listEl && t.getAttribute && t.getAttribute("data-more")) {
+        shown += PAGE_STEP;
+        paint();
+      }
+    });
+
     var reset = $("f-reset");
     if (reset) reset.addEventListener("click", function () {
-      f = { q: "", sido: "", court: "", usage: "", kind: "", sort: "date", maxRate: "" };
+      f = {
+        q: "", sido: "", court: "", usage: "", kind: "", sort: "date", maxRate: "",
+        appraisalMin: "", appraisalMax: "", minPriceMin: "", minPriceMax: "",
+        landMin: "", landMax: "", buildingMin: "", buildingMax: "",
+        failedMin: "", failedMax: "", dateFrom: "", dateTo: "",
+        asset: "", disposal: "", conds: {}, includeUnknown: true
+      };
       if (sidoSel) sidoSel.value = ""; if (usageSel) usageSel.value = ""; if (courtSel) courtSel.value = "";
       if (kindSel) kindSel.value = ""; if (sortSel) sortSel.value = "date"; if (rateSel) rateSel.value = "";
       if (qInput) qInput.value = "";
+      Object.keys(ADV_IDS).forEach(function (key) { var el = $(ADV_IDS[key]); if (el) el.value = ""; });
+      (C.RIGHTS_CONDS || []).forEach(function (spec) { var el = $("f-cond-" + spec.key); if (el) el.value = ""; });
+      if (unknownBox) unknownBox.checked = true;
       render();
     });
 
@@ -590,7 +871,7 @@
 
   /* ------------------------------------------------------------ 부트 */
   loadData().then(function () {
-    sampleBanner();
+    dataNotice();
     var page = document.body.getAttribute("data-page");
     try {
       if (page === "home") initHome();
