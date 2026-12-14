@@ -15,7 +15,7 @@
 <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Crect width='100' height='100' rx='20' fill='%231c3f94'/%3E%3Ctext y='.92em' x='50' font-size='62' text-anchor='middle'%3E%F0%9F%8F%9B%EF%B8%8F%3C/text%3E%3C/svg%3E">
 <link rel="manifest" href="manifest.webmanifest">
 <link rel="apple-touch-icon" href="assets/icons/apple-touch-icon.png">
-<link rel="stylesheet" href="assets/style.css?v=20261215a">
+<link rel="stylesheet" href="assets/style.css?v=20261215b">
 <script async src="https://pagead2.googlesyndication.com/pagead/js/adsbygoogle.js?client=ca-pub-8530756154544319" crossorigin="anonymous"></script>
 </head>
 <body data-page="item">
@@ -46,6 +46,27 @@
   <div id="data-note" hidden></div>
   <div id="item-root">
     <div id="item-head"></div>
+    <div class="share-bar" data-share-bar>
+      <div class="share-head">
+        <span class="share-ico" aria-hidden="true">🔗</span>
+        <span class="share-copy">
+          <b>이 물건, 같이 볼 사람에게 보내세요</b>
+          <span>카카오톡·X·링크 복사로 바로 공유</span>
+        </span>
+      </div>
+      <div class="share-actions">
+        <button type="button" class="share-btn share-kakao" data-share="kakao" aria-label="카카오톡으로 공유"><span aria-hidden="true">💬</span>카카오톡</button>
+        <button type="button" class="share-btn" data-share="native" aria-label="휴대폰 기본 공유 창 열기"><span aria-hidden="true">📤</span>공유하기</button>
+        <button type="button" class="share-btn share-x" data-share="x" aria-label="X(트위터)에 공유"><span class="x-glyph" aria-hidden="true">𝕏</span>X</button>
+        <button type="button" class="share-btn" data-share="copy" aria-label="링크 복사"><span aria-hidden="true">🔗</span>링크 복사</button>
+      </div>
+      <div class="share-fallback" hidden>
+        <p>이 브라우저는 공유 창을 지원하지 않습니다. 링크를 복사해 두었으니 카카오톡 대화창에 붙여넣어 보내세요.</p>
+        <a class="share-btn share-kakao" href="kakaotalk://" rel="noopener">카카오톡 열기</a>
+        <button type="button" class="share-btn" data-share="copy">링크 다시 복사</button>
+      </div>
+      <div class="share-toast" role="status" aria-live="polite" hidden></div>
+    </div>
 
     <div class="ad-slot">
       <div class="ad-label">광고</div>
@@ -119,11 +140,12 @@
 
 <div class="stay-bar" id="stay-bar" role="region" aria-label="체류시간 보상 게이지"></div>
 
-<script src="config.js?v=20261215a"></script>
-<script src="assets/auctions-data.js?v=20261215a"></script>
-<script src="assets/core.js?v=20261215a"></script>
-<script src="assets/gate.js?v=20261215a"></script>
-<script src="assets/ads.js?v=20261215a"></script>
-<script src="assets/app.js?v=20261215a"></script>
+<script src="config.js?v=20261215b"></script>
+<script src="assets/auctions-data.js?v=20261215b"></script>
+<script src="assets/core.js?v=20261215b"></script>
+<script src="assets/gate.js?v=20261215b"></script>
+<script src="assets/ads.js?v=20261215b"></script>
+<script src="assets/share.js?v=20261215b"></script>
+<script src="assets/app.js?v=20261215b"></script>
 </body>
 </html>

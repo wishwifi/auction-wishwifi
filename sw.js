@@ -1,5 +1,5 @@
 /* 경매온 서비스 워커 — 오프라인에서도 마지막으로 본 화면을 보여 줍니다. */
-var CACHE = "auction-v20261215a";
+var CACHE = "auction-v20261215b";
 var ASSETS = [
   "./",
   "index.html",
@@ -18,6 +18,7 @@ var ASSETS = [
   "assets/gate.js",
   "assets/app.js",
   "assets/ads.js",
+  "assets/share.js",
   "assets/auctions-data.js"
 ];
 

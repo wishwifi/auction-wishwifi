@@ -629,3 +629,62 @@ img, svg, video, iframe, table { max-width: 100%; }
   background: var(--accent-soft); border: 1px solid #f6d7b6;
   border-radius: 10px; padding: 9px 12px; margin: 0 0 12px;
 }
+
+/* ---------------------------------------------------------------- 공유 바
+   카카오톡·기본 공유·X·링크 복사. 모바일 360px 에서도 한 줄을 넘지 않게 감싼다. */
+.share-bar {
+  position: relative; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between;
+  gap: 10px 14px; width: 100%; max-width: 100%; margin: 16px 0; padding: 12px 14px;
+  border: 1px solid #cfdcff; border-radius: var(--radius);
+  background: linear-gradient(180deg, #f8fbff, #eef3ff); box-shadow: var(--shadow);
+}
+.share-head { display: flex; align-items: center; gap: 10px; flex: 1 1 240px; min-width: 0; }
+.share-ico {
+  flex: 0 0 auto; width: 34px; height: 34px; border-radius: 10px; display: grid; place-items: center;
+  background: #fff; border: 1px solid #cfdcff; font-size: 16px; line-height: 1;
+}
+.share-copy { display: flex; flex-direction: column; min-width: 0; line-height: 1.3; }
+.share-copy b { font-size: 13.5px; color: var(--ink); }
+.share-copy > span { font-size: 11.5px; color: var(--muted); }
+.share-actions { display: flex; flex-wrap: wrap; gap: 6px; min-width: 0; max-width: 100%; }
+.share-btn {
+  appearance: none; display: inline-flex; align-items: center; justify-content: center; gap: 6px;
+  max-width: 100%; font-family: inherit; font-size: 12.5px; font-weight: 700; line-height: 1;
+  color: var(--ink-2); background: #fff; border: 1px solid var(--line); border-radius: 9px;
+  padding: 9px 12px; cursor: pointer; white-space: nowrap; transition: background .15s ease, border-color .15s ease, transform .12s ease;
+}
+.share-btn:hover { background: var(--brand-soft); border-color: #cfdcff; color: var(--brand); text-decoration: none; }
+.share-btn:active { transform: translateY(1px); }
+.share-btn:focus-visible { outline: 3px solid #9db4f0; outline-offset: 2px; }
+.share-kakao { background: var(--kakao); border-color: #e7d200; color: #191600; }
+.share-kakao:hover { background: #f2da00; border-color: #d9c600; color: #191600; }
+.share-x { background: #101d33; border-color: #101d33; color: #fff; }
+.share-x:hover { background: #1c2f4f; border-color: #1c2f4f; color: #fff; }
+.share-x .x-glyph { font-size: 13px; font-weight: 800; line-height: 1; }
+.share-fallback { flex: 1 1 100%; min-width: 0; margin-top: 2px; border-top: 1px dashed #cfdcff; padding-top: 10px; }
+.share-fallback[hidden] { display: none; }
+.share-fallback p { margin: 0 0 8px; font-size: 12.5px; color: var(--ink-2); }
+.share-fallback .share-btn { font-size: 12px; padding: 8px 11px; margin-right: 6px; margin-bottom: 6px; }
+.share-toast {
+  position: fixed; left: 50%; bottom: 86px; z-index: 120; max-width: calc(100vw - 28px);
+  transform: translate(-50%, 12px); opacity: 0; pointer-events: none; text-align: center;
+  font-size: 13px; font-weight: 700; color: #fff; background: #12203a; border: 1px solid #2a56c6;
+  border-radius: 12px; padding: 11px 16px; box-shadow: 0 14px 40px -18px rgba(14, 23, 38, .6);
+  transition: opacity .18s ease, transform .18s ease;
+}
+.share-toast[hidden] { display: none; }
+.share-toast.on { opacity: 1; transform: translate(-50%, 0); }
+.share-bar > *, .share-head > *, .share-actions > * { min-width: 0; }
+
+@media (max-width: 720px) {
+  .share-bar { padding: 12px; gap: 10px; }
+  .share-head { flex: 1 1 100%; }
+  .share-actions { flex: 1 1 100%; width: 100%; }
+  .share-btn { flex: 1 1 auto; padding: 10px 10px; font-size: 12px; }
+  .share-toast { bottom: 104px; }
+}
+@media (max-width: 420px) {
+  .share-btn { flex: 1 1 45%; font-size: 11.5px; padding: 9px 8px; }
+  .share-copy b { font-size: 13px; }
+  .share-copy > span { font-size: 11px; }
+}
