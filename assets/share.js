@@ -21,10 +21,17 @@
   function pageTitle(bar) {
     var attr = bar.getAttribute('data-share-title');
     if (attr && attr.length) return attr;
-    /* 물건 상세는 화면에 그려진 물건 제목을 먼저 쓴다 */
-    var h1 = document.querySelector ? document.querySelector('#item-head h1') : null;
-    if (h1 && h1.textContent && h1.textContent.trim().length) {
-      return h1.textContent.trim() + ' — 경매온 경매물건';
+    /* 물건 상세는 화면에 그려진 물건 제목과 최저가를 쓴다 */
+    if (document.querySelector) {
+      var h1 = document.querySelector('#item-head h1');
+      var price = document.querySelector('#item-head .detail-head__price .price');
+      if (h1 && h1.textContent && h1.textContent.trim().length) {
+        var title = h1.textContent.trim();
+        if (price && price.textContent && price.textContent.trim().length) {
+          title += ' 최저가 ' + price.textContent.trim();
+        }
+        return title + ' — 경매온';
+      }
     }
     if (document.title && document.title.length) return document.title;
     return SHARE_TITLE;
