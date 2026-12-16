@@ -1205,10 +1205,20 @@ def check_initial_payload():
         bad("index.html app.js", "로더가 없음")
     # 목록 청크·개별 물건 파일 경로가 index.json 안내와 실제 파일이 맞는지
     index = read_json("data/index.json")
-    for path in (index.get("build") or {}).get("chunks") or []:
+    chunks = (index.get("build") or {}).get("chunks") or []
+    for path in chunks:
         if not os.path.exists(os.path.join(ROOT, path)):
             bad("청크 경로", path)
-    ok("data/index.json 의 청크 경로 %d개 확인" % len((index.get("build") or {}).get("chunks") or []))
+    ok("data/index.json 의 청크 경로 %d개 확인" % len(chunks))
+
+    # 인덱스를 못 받았을 때 쓰는 config.js 기본 청크 목록이 실제와 같아야 한다
+    cfg = read("config.js")
+    m = re.search(r'chunks:\s*\[([^\]]*)\]', cfg)
+    cfg_chunks = re.findall(r'"([^"]+)"', m.group(1)) if m else []
+    if cfg_chunks != chunks:
+        bad("config 기본 청크 목록", "%s vs %s" % (cfg_chunks, chunks))
+    else:
+        ok("config 기본 청크 목록 = index.build.chunks (%d개)" % len(cfg_chunks))
 
 
 def check_site_files():

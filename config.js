@@ -72,7 +72,10 @@ window.AUCTION_CONFIG = {
      실제 청크 목록은 index.json 의 build.chunks 가 알려 줍니다. */
   data: {
     index: "data/index.json",
-    itemDir: "data/item/"
+    itemDir: "data/item/",
+    /* 첫 화면용 인덱스를 못 받았을 때 쓰는 기본 청크 목록.
+       scripts/build_web_data.py 의 CHUNK_COUNT 와 같아야 한다(test/run_all.py 가 검사). */
+    chunks: ["data/items-1.json", "data/items-2.json", "data/items-3.json", "data/items-4.json"]
   },
 
   /* --- 카카오 -----------------------------------------------------------

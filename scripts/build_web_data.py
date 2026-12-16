@@ -208,9 +208,10 @@ def main():
     version = build_version(meta)
     agg = aggregates(items)
 
-    # 1) 목록 청크
-    chunk_count = max(1, min(CHUNK_COUNT, int(math.ceil(len(items) / 200.0)) or 1))
-    size = int(math.ceil(len(items) / chunk_count)) if items else 0
+    # 1) 목록 청크 — 항상 CHUNK_COUNT 개(앱은 index.json 의 목록을 쓰고, 인덱스를 못 받으면
+    #    config.js 의 기본 목록을 쓴다. 두 목록이 같도록 개수를 고정한다.)
+    chunk_count = CHUNK_COUNT
+    size = int(math.ceil(len(items) / float(chunk_count))) if items else 0
     chunk_files = []
     for n in range(chunk_count):
         part = items[n * size:(n + 1) * size] if size else []

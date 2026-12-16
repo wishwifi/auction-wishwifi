@@ -139,12 +139,16 @@
     if (!el) return;
     var loading = itemsState.items === null;
     var count = loading ? (state.meta.count || 0) : state.items.length;
-    if (!count && !loading) {
+    if (!count && !loading && itemsState.partial) {
+      el.innerHTML = '<div class="banner banner--info">물건 목록을 불러오지 못했습니다. 잠시 후 새로고침해 주세요.</div>';
+      el.hidden = false;
+    } else if (!count && !loading) {
       el.innerHTML = '<div class="banner banner--info">아직 수집된 물건이 없습니다. 온비드·법원경매 수집기가 실행되면 물건이 자동으로 채워집니다.</div>';
       el.hidden = false;
-    } else if (count && state.meta.updatedAt) {
-      el.innerHTML = '<div class="banner banner--info">데이터 기준 ' + C.fmtDate(String(state.meta.updatedAt).slice(0, 10)) +
-        " · " + C.fmtNum(count) + "건" +
+    } else if (count) {
+      var upd = state.meta.updatedAt ? String(state.meta.updatedAt).slice(0, 10) : "";
+      el.innerHTML = '<div class="banner banner--info">' +
+        (upd ? "데이터 기준 " + C.fmtDate(upd) + " · " : "") + C.fmtNum(count) + "건" +
         (state.meta.source === "onbid" ? " (온비드 공공데이터)" : "") +
         (itemsState.partial ? " · <b>일부 목록을 불러오지 못했습니다</b>" : "") + "</div>";
       el.hidden = false;
@@ -183,16 +187,19 @@
   }
 
   /* ------------------------------------------------------------ 홈 */
+  function renderEmptyHome() {
+    var msg = '<p class="empty">아직 수집된 물건이 없습니다. 온비드·법원경매 수집기가 실행되면 자동으로 채워집니다.</p>';
+    ["home-stats", "home-upcoming", "home-popular", "home-new", "home-regions", "home-courts", "home-day-list"].forEach(function (id) { setHtml(id, msg); });
+    setHtml("home-cal-month", "기일 없음");
+    setHtml("home-calendar", "");
+    setHtml("home-day-title", "매각기일 없음");
+  }
+
   function initHome() {
     var today = state.today;
-    if (!(state.meta.count || 0) && !state.items.length) {
-      var msg = '<p class="empty">아직 수집된 물건이 없습니다. 온비드·법원경매 수집기가 실행되면 자동으로 채워집니다.</p>';
-      ["home-stats", "home-upcoming", "home-popular", "home-new", "home-regions", "home-courts", "home-day-list"].forEach(function (id) { setHtml(id, msg); });
-      setHtml("home-cal-month", "기일 없음");
-      setHtml("home-calendar", "");
-      setHtml("home-day-title", "매각기일 없음");
-      return;
-    }
+    /* 목록을 이미 받았는데 0건일 때만 '물건 없음'으로 단정한다.
+       (요약 인덱스를 못 받은 경우에도 목록으로 화면을 채운다) */
+    if (itemsState.items && !state.items.length) { renderEmptyHome(); return; }
 
     var loading = '<p class="empty">물건 목록을 불러오는 중…</p>';
 
@@ -273,6 +280,14 @@
     /* 물건 목록(청크)이 도착하면 목록·그날 물건을 채운다(첫 화면은 이미 그려짐) */
     whenItems(function () {
       dataNotice();
+      if (!state.items.length) { renderEmptyHome(); return; }
+      if (!state.index) {
+        // 요약 인덱스를 못 받았을 때는 목록으로 집계를 대신 채운다
+        var full = C.stats(state.items, today);
+        setHtml("home-stats", C.renderStats(full, today));
+        setHtml("home-regions", C.renderBars(full.bySido, { href: "search.html" }));
+        setHtml("home-courts", C.renderCourtTable(full.byCourt.slice(0, 8)));
+      }
       var upcoming = C.sortItems(state.items.filter(function (it) { return it.auctionDate >= today; }), "date").slice(0, 6);
       setHtml("home-upcoming", upcoming.length ? upcoming.map(function (it) { return C.renderCompactRow(it, today); }).join("")
         : '<p class="empty">예정된 매각기일이 없습니다.</p>');
@@ -763,6 +778,11 @@
     whenItems(function () {
       dataNotice();
       var full = C.stats(state.items, state.today);
+      if (!state.index) {
+        setHtml("court-table", C.renderCourtTable(full.byCourt));
+        setHtml("court-bars", C.renderBars(full.byCourt.map(function (c) { return { key: c.key, count: c.count, avgRate: c.avgRate }; }), {}));
+        setHtml("court-count", C.fmtNum(full.byCourt.length) + "곳");
+      }
       var cards = full.byCourt.slice(0, 6).map(function (c) {
         var list = C.sortItems(state.items.filter(function (i) { return i.court === c.key; }), "date").slice(0, 3);
         return '<div class="panel panel--tight"><div class="panel__head"><h3 class="h3">' + C.escapeHtml(c.key) + "</h3>" +
