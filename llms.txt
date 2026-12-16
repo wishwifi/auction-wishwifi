@@ -1,0 +1,32 @@
+# 경매온 (Auction On)
+
+> 전국 법원경매와 온비드 공매 물건을 한 화면에서 보는 무료 정적 웹앱. 매각기일 캘린더, 법원별·지역별 최저가율, 권리분석 용어사전, 입찰가·배당·대출 수익률 계산기를 함께 제공합니다.
+
+경매온은 법원경매·공매 물건을 처음 보는 사람도 감정가·최저가·매각기일·유찰 횟수를 한눈에 확인하고, 입찰 전에 권리관계 용어와 비용을 계산해 볼 수 있도록 만든 사이트입니다. 물건 데이터는 온비드 공공데이터를 매일 05:30(KST)에 수집해 갱신합니다. 사이트의 분석과 계산 결과는 참고용이며 투자 권유가 아닙니다. 권리관계는 등기부등본·매각물건명세서·현황조사서로 직접 확인해야 합니다.
+
+## 주요 페이지
+
+- [홈](https://auction.wishwifi.com/): 오늘의 경매 현황, 매각기일 미니 캘린더, 임박 물건, 신건, 법원·지역 요약
+- [물건 검색](https://auction.wishwifi.com/search.html): 조건별 법원경매·공매 물건 검색
+- [매각기일 캘린더](https://auction.wishwifi.com/calendar.html): 날짜별 매각기일 물건과 최저가 하락 규칙
+- [법원별 현황](https://auction.wishwifi.com/courts.html): 법원별 진행 건수·평균 최저가율·유찰 비중
+- [지역별 현황](https://auction.wishwifi.com/regions.html): 시·도 및 시·군·구별 진행 건수와 최저가율 비교
+- [경매 절차 6단계 가이드](https://auction.wishwifi.com/guide.html): 신청·입찰·낙찰·배당·소유권이전, 준비서류와 비용
+- [권리분석 용어사전](https://auction.wishwifi.com/glossary.html): 말소기준권리·대항력·인수주의·유치권·법정지상권 등 26개 용어
+- [입찰가·배당·수익률 계산기](https://auction.wishwifi.com/calculators.html): 총투자원가, 배당액, 대출 수익률(Cap Rate·DSCR)
+- [개인정보처리방침](https://auction.wishwifi.com/privacy.html)
+
+## 데이터와 갱신
+
+- 물건 데이터 출처: 온비드 공매 공공데이터 (공공데이터포털 API), 수집 스크립트 `scripts/collect_onbid.py`
+- 갱신: 매일 05:30 KST에 자동 수집·배포 (GitHub Actions `update-auctions`)
+- 표시 범위: 물건 데이터는 자바스크립트 파일로 제공되며 개별 물건의 영구 URL은 없습니다. 개별 물건 상세는 사이트 안에서 열람합니다.
+- 주의: 분석 수치는 참고용 추정이며 투자 권유가 아닙니다.
+
+## 운영
+
+- 도메인: `auction.wishwifi.com`
+- 저장소: https://github.com/wishwifi/auction-wishwifi
+- 상위 사이트: [위시 와이파이](https://www.wishwifi.com/)
+- 같은 운영자의 다른 무료 도구: [계산기](https://calc.wishwifi.com/), [피클 아이디어 허브](https://pickle.wishwifi.com/), [HUD 내비](https://hud.wishwifi.com/), [Fold3D](https://3d.wishwifi.com/)
+- 인용: 출처로 `auction.wishwifi.com`을 밝히면 절차·용어 설명과 계산 예시를 인용할 수 있습니다.
