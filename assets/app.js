@@ -10,7 +10,9 @@
   var GATE_CFG = CFG.gate || {};
   var MAX = GATE_CFG.maxDailyViews === undefined ? 15 : GATE_CFG.maxDailyViews;
 
-  var state = { data: null, items: [], meta: {}, today: C.todayIso() };
+  var state = { data: null, index: null, items: [], meta: {}, today: C.todayIso() };
+  /* itemsState.items === null 이면 아직 목록을 받는 중이다(빈 결과와 구분) */
+  var itemsState = { items: null, loading: false, partial: false, waiting: [] };
 
   function $(id) { return document.getElementById(id); }
   function setHtml(id, html) { var el = $(id); if (el) el.innerHTML = html; }
@@ -35,36 +37,116 @@
     return { meta: meta, items: d.items.filter(function (it) { return !isSampleItem(it); }) };
   }
 
-  function loadData() {
-    var url = (CFG.data && CFG.data.url) || "data/auctions.json";
-    return fetch(url, { cache: "no-store" })
-      .then(function (r) {
-        if (!r.ok) throw new Error("HTTP " + r.status);
-        return r.json();
-      })
-      .then(function (d) { return cleanData(d); })
-      .catch(function () { return null; })
-      .then(function (d) {
-        if (!d) d = cleanData(window.AUCTION_DATA);
-        if (!d) d = { meta: {}, items: [] };
-        state.data = d;
-        state.items = d.items.slice();
-        state.meta = d.meta || {};
-        return d;
+  /* --- 분할 데이터 로딩 -------------------------------------------------
+     예전에는 모든 페이지가 assets/auctions-data.js(4.8MB)를 <script> 로 먼저
+     받고, 이어서 data/auctions.json(5.7MB)을 fetch 해 같은 데이터를 두 번
+     받았다. 이제는
+       · data/index.json        요약(집계)만 먼저 받아 첫 화면을 바로 그린다
+       · data/items-<n>.json    목록이 필요한 페이지만 청크를 병렬로 받는다
+       · data/item/<id>.json    상세 페이지는 자기 물건 하나만 받는다
+     받은 청크는 버전(?v=)이 같으면 브라우저 캐시에서 다시 쓴다. */
+  var DATA_CFG = CFG.data || {};
+  var INDEX_URL = DATA_CFG.index || "data/index.json";
+  var ITEM_DIR = DATA_CFG.itemDir || "data/item/";
+
+  function fetchJson(url, opts) {
+    return fetch(url, opts).then(function (r) {
+      if (!r || !r.ok) throw new Error("HTTP " + (r && r.status ? r.status : "?"));
+      return r.json();
+    });
+  }
+
+  function buildInfo() { return (state.index && state.index.build) || {}; }
+
+  function versionSuffix() {
+    var v = buildInfo().version;
+    return v ? "?v=" + encodeURIComponent(v) : "";
+  }
+
+  function chunkUrls() {
+    var list = buildInfo().chunks;
+    return (list && list.length ? list : (DATA_CFG.chunks || [])).slice();
+  }
+
+  function applyItems(items) {
+    var clean = cleanData({ meta: state.meta, items: items || [] });
+    state.data = clean || { meta: state.meta, items: [] };
+    state.items = state.data.items;
+    return state.items;
+  }
+
+  function settleItems(items, partial) {
+    applyItems(items);
+    itemsState.items = state.items;
+    itemsState.partial = !!partial;
+    var queue = itemsState.waiting.slice();
+    itemsState.waiting.length = 0;
+    queue.forEach(function (cb) {
+      try { cb(state.items); } catch (e) { if (window.console) console.error("[auction] item load handler", e); }
+    });
+  }
+
+  /** 물건 목록(청크)을 한 번만 받아 두고, 준비되면 cb 를 부른다 */
+  function whenItems(cb) {
+    if (itemsState.items) { cb(itemsState.items); return; }
+    itemsState.waiting.push(cb);
+    if (itemsState.loading) return;
+    itemsState.loading = true;
+    var urls = chunkUrls();
+    if (!urls.length) { settleItems([]); return; }
+    var parts = [], pending = urls.length, failed = false;
+
+    function done() {
+      if (pending === 0 && !failed) settleItems([].concat.apply([], parts));
+    }
+    function loadChunk(url, i, retry) {
+      fetchJson(url + versionSuffix()).then(function (d) {
+        parts[i] = (d && d.items) || [];
+        pending -= 1;
+        done();
+      }, function () {
+        if (retry) { loadChunk(url, i, false); return; }
+        if (failed) return;
+        failed = true;
+        if (window.console) console.warn("[auction] 목록 청크를 받지 못했습니다: " + url);
+        // 한 청크가 끝내 실패하면 받은 것만 쓰고, 화면에 일부만 보인다고 알린다
+        var have = [];
+        parts.forEach(function (p) { if (p) have = have.concat(p); });
+        settleItems(have, true);
       });
+    }
+    urls.forEach(function (url, i) { loadChunk(url, i, true); });
+  }
+
+  /** 그 물건 1건만 받는다(상세 페이지) */
+  function loadItem(id, cb) {
+    if (!id) { cb(null); return; }
+    fetchJson(ITEM_DIR + C.itemFileName(id) + ".json" + versionSuffix()).then(function (it) {
+      cb(it && !isSampleItem(it) ? it : null);
+    }, function () {
+      // 캐시 무효화 등으로 개별 파일을 못 받으면 목록에서 찾아본다
+      whenItems(function () {
+        var hit = null;
+        for (var i = 0; i < state.items.length; i++) if (state.items[i].id === id) hit = state.items[i];
+        cb(hit);
+      });
+    });
   }
 
   /* 데이터 고지: 예시 배너 없이, 수집 기준·빈 상태만 알린다 */
   function dataNotice() {
     var el = $("data-note");
     if (!el) return;
-    if (!state.items.length) {
+    var loading = itemsState.items === null;
+    var count = loading ? (state.meta.count || 0) : state.items.length;
+    if (!count && !loading) {
       el.innerHTML = '<div class="banner banner--info">아직 수집된 물건이 없습니다. 온비드·법원경매 수집기가 실행되면 물건이 자동으로 채워집니다.</div>';
       el.hidden = false;
-    } else if (state.meta.updatedAt) {
-      el.innerHTML = '<div class="banner banner--info">데이터 기준 ' + C.fmtDate(state.meta.updatedAt.slice(0, 10)) +
-        " · " + C.fmtNum(state.items.length) + "건" +
-        (state.meta.source === "onbid" ? " (온비드 공공데이터)" : "") + "</div>";
+    } else if (count && state.meta.updatedAt) {
+      el.innerHTML = '<div class="banner banner--info">데이터 기준 ' + C.fmtDate(String(state.meta.updatedAt).slice(0, 10)) +
+        " · " + C.fmtNum(count) + "건" +
+        (state.meta.source === "onbid" ? " (온비드 공공데이터)" : "") +
+        (itemsState.partial ? " · <b>일부 목록을 불러오지 못했습니다</b>" : "") + "</div>";
       el.hidden = false;
     }
   }
@@ -102,7 +184,8 @@
 
   /* ------------------------------------------------------------ 홈 */
   function initHome() {
-    if (!state.items.length) {
+    var today = state.today;
+    if (!(state.meta.count || 0) && !state.items.length) {
       var msg = '<p class="empty">아직 수집된 물건이 없습니다. 온비드·법원경매 수집기가 실행되면 자동으로 채워집니다.</p>';
       ["home-stats", "home-upcoming", "home-popular", "home-new", "home-regions", "home-courts", "home-day-list"].forEach(function (id) { setHtml(id, msg); });
       setHtml("home-cal-month", "기일 없음");
@@ -110,47 +193,93 @@
       setHtml("home-day-title", "매각기일 없음");
       return;
     }
-    var s = C.stats(state.items, state.today);
-    setHtml("home-stats", C.renderStats(s, state.today));
 
-    var upcoming = C.sortItems(state.items.filter(function (it) { return it.auctionDate >= state.today; }), "date").slice(0, 6);
-    setHtml("home-upcoming", upcoming.length ? upcoming.map(function (it) { return C.renderCompactRow(it, state.today); }).join("")
-      : '<p class="empty">예정된 매각기일이 없습니다.</p>');
+    var loading = '<p class="empty">물건 목록을 불러오는 중…</p>';
 
-    setHtml("home-popular", C.renderItemCards(C.sortItems(state.items, "views").slice(0, 3), { today: state.today }));
-    setHtml("home-new", C.renderItemCards(C.sortItems(state.items.filter(function (it) { return it.failedCount === 0; }), "date").slice(0, 3), { today: state.today }));
+    /* 요약 인덱스만으로 먼저 그리는 부분(통계·지역 막대·법원 표·달력) */
+    var s = C.statsFromIndex(state.index, today);
+    setHtml("home-stats", C.renderStats(s, today));
     setHtml("home-regions", C.renderBars(s.bySido, { href: "search.html" }));
     setHtml("home-courts", C.renderCourtTable(s.byCourt.slice(0, 8)));
+    ["home-upcoming", "home-popular", "home-new", "home-day-list"].forEach(function (id) { setHtml(id, loading); });
+    setHtml("home-day-title", "불러오는 중…");
 
-    var now = C.parseIso(state.today);
+    var now = C.parseIso(today);
     var y = now.getFullYear(), m = now.getMonth() + 1;
-    function paintMonth() {
-      var cal = C.calendar(state.items, y, m);
-      setHtml("home-cal-month", y + "년 " + m + "월");
-      setHtml("home-calendar", C.renderCalendar(cal, { max: 3 }));
-      var days = Object.keys(cal.counts).filter(function (d) { return d.slice(0, 7) === y + "-" + String(m).padStart(2, "0"); }).sort();
-      var first = days[0] || (y + "-" + String(m).padStart(2, "0") + "-01");
-      paintDay(first);
+    var selected = "";
+
+    function monthKey() { return y + "-" + String(m).padStart(2, "0"); }
+
+    /** 달력에 쓸 날짜별 건수 — 목록을 받았으면 물건에서, 아니면 인덱스에서 */
+    function dateCounts() {
+      var out = {};
+      if (itemsState.items) {
+        state.items.forEach(function (it) { out[it.auctionDate] = (out[it.auctionDate] || 0) + 1; });
+      } else {
+        var bd = (state.index && state.index.byDate) || {};
+        Object.keys(bd).forEach(function (k) { out[k] = bd[k]; });
+      }
+      return out;
     }
-    function paintDay(date) {
-      var list = C.sortItems(state.items.filter(function (it) { return it.auctionDate === date; }), "date");
-      setHtml("home-day-title", C.fmtDate(date) + " · " + list.length + "건");
-      setHtml("home-day-list", list.length ? list.map(function (it) { return C.renderCompactRow(it, state.today); }).join("")
-        : '<p class="empty">이 날은 매각기일이 없습니다.</p>');
+
+    function highlight(date) {
       var cells = document.querySelectorAll("#home-calendar .cal__day");
       for (var i = 0; i < cells.length; i++) cells[i].classList.toggle("active", cells[i].getAttribute("data-date") === date);
     }
+
+    function paintMonth() {
+      var cal = C.calendarFromCounts(dateCounts(), y, m);
+      setHtml("home-cal-month", y + "년 " + m + "월");
+      setHtml("home-calendar", C.renderCalendar(cal, { max: 3 }));
+      var days = Object.keys(cal.counts).filter(function (d) { return d.slice(0, 7) === monthKey(); }).sort();
+      var first = days[0] || (monthKey() + "-01");
+      if (!selected || selected.slice(0, 7) !== monthKey()) selected = first;
+      paintDay(selected);
+    }
+
+    function paintDay(date) {
+      selected = date;
+      highlight(date);
+      if (!itemsState.items) {
+        setHtml("home-day-title", C.fmtDate(date) + " · 불러오는 중");
+        setHtml("home-day-list", loading);
+        return;
+      }
+      var list = C.sortItems(state.items.filter(function (it) { return it.auctionDate === date; }), "date");
+      setHtml("home-day-title", C.fmtDate(date) + " · " + list.length + "건");
+      setHtml("home-day-list", list.length ? list.map(function (it) { return C.renderCompactRow(it, today); }).join("")
+        : '<p class="empty">이 날은 매각기일이 없습니다.</p>');
+    }
+
     paintMonth();
+
     var calEl = $("home-calendar");
     if (calEl) {
       calEl.addEventListener("click", function (ev) {
         var t = ev.target;
         while (t && t !== calEl && !(t.hasAttribute && t.hasAttribute("data-date"))) t = t.parentNode;
-        if (t && t.hasAttribute && t.hasAttribute("data-date")) paintDay(t.getAttribute("data-date"));
+        if (!t || !t.hasAttribute || !t.hasAttribute("data-date")) return;
+        var iso = t.getAttribute("data-date");
+        if (iso.slice(0, 7) !== monthKey()) {
+          var p = iso.split("-"); y = Number(p[0]); m = Number(p[1]);
+          selected = iso;
+          paintMonth();
+        } else paintDay(iso);
       });
     }
     var goCal = $("home-cal-link");
     if (goCal) goCal.href = "calendar.html";
+
+    /* 물건 목록(청크)이 도착하면 목록·그날 물건을 채운다(첫 화면은 이미 그려짐) */
+    whenItems(function () {
+      dataNotice();
+      var upcoming = C.sortItems(state.items.filter(function (it) { return it.auctionDate >= today; }), "date").slice(0, 6);
+      setHtml("home-upcoming", upcoming.length ? upcoming.map(function (it) { return C.renderCompactRow(it, today); }).join("")
+        : '<p class="empty">예정된 매각기일이 없습니다.</p>');
+      setHtml("home-popular", C.renderItemCards(C.sortItems(state.items, "views").slice(0, 3), { today: today }));
+      setHtml("home-new", C.renderItemCards(C.sortItems(state.items.filter(function (it) { return it.failedCount === 0; }), "date").slice(0, 3), { today: today }));
+      paintMonth();
+    });
   }
 
   /* ------------------------------------------------------------ 검색 */
@@ -474,10 +603,7 @@
   }
 
   /* ------------------------------------------------------------ 물건 상세 */
-  function initItem() {
-    var id = qs("id");
-    var it = null;
-    for (var i = 0; i < state.items.length; i++) if (state.items[i].id === id) it = state.items[i];
+  function initItem(it) {
     var root = $("item-root");
     if (!it) {
       if (root) root.innerHTML = '<div class="panel"><h1 class="h2">물건을 찾을 수 없습니다</h1>' +
@@ -552,16 +678,28 @@
     var y = Number(parts[0]), m = Number(parts[1]);
     var selected = d;
     var filter = { sido: qs("sido") || "", kind: qs("kind") || "" };
-    fillSelect($("c-sido"), uniq(state.items.map(function (i) { return i.region.sido; })), "지역 전체", filter.sido);
+    var sidoNames = (state.index && state.index.bySido || []).map(function (r) { return r.key; });
+    fillSelect($("c-sido"), sidoNames.length ? sidoNames : uniq(state.items.map(function (i) { return i.region.sido; })), "지역 전체", filter.sido);
     if ($("c-kind")) $("c-kind").value = filter.kind;
 
     function itemsFiltered() {
-      return C.filterItems(state.items, { sido: filter.sido, kind: filter.kind });
+      return itemsState.items ? C.filterItems(state.items, { sido: filter.sido, kind: filter.kind }) : null;
+    }
+
+    /** 필터가 걸렸는데 목록이 아직 없으면 건수를 보여 주지 않는다(틀린 숫자를 보이지 않게) */
+    function countsFor(filtered) {
+      if (filtered) {
+        var out = {};
+        filtered.forEach(function (it) { out[it.auctionDate] = (out[it.auctionDate] || 0) + 1; });
+        return out;
+      }
+      if (!filter.sido && !filter.kind) return (state.index && state.index.byDate) || {};
+      return {};
     }
 
     function paint() {
       var list = itemsFiltered();
-      var cal = C.calendar(list, y, m);
+      var cal = C.calendarFromCounts(countsFor(list), y, m);
       setHtml("cal-month", y + "년 " + m + "월");
       setHtml("cal-grid", C.renderCalendar(cal, { max: 3 }));
       setHtml("cal-total", C.fmtNum(cal.total) + "건");
@@ -571,10 +709,16 @@
     }
 
     function paintDay() {
-      var list = C.sortItems(itemsFiltered().filter(function (it) { return it.auctionDate === selected; }), "date");
+      var filtered = itemsFiltered();
       setHtml("cal-day-title", C.fmtDate(selected) + " 매각기일");
-      setHtml("cal-day-count", list.length + "건");
-      setHtml("cal-day-list", C.renderItemCards(list, { today: state.today }));
+      if (!filtered) {
+        setHtml("cal-day-count", "");
+        setHtml("cal-day-list", '<p class="empty">물건 목록을 불러오는 중…</p>');
+      } else {
+        var list = C.sortItems(filtered.filter(function (it) { return it.auctionDate === selected; }), "date");
+        setHtml("cal-day-count", list.length + "건");
+        setHtml("cal-day-list", C.renderItemCards(list, { today: state.today }));
+      }
       updateUrl({ date: selected, sido: filter.sido, kind: filter.kind });
     }
 
@@ -605,27 +749,34 @@
     if ($("c-kind")) $("c-kind").addEventListener("change", function () { filter.kind = this.value; paint(); });
 
     paint();
+    whenItems(function () { dataNotice(); paint(); });
   }
 
   /* ------------------------------------------------------------ 법원·지역 */
   function initCourts() {
-    var s = C.stats(state.items, state.today);
+    var s = C.statsFromIndex(state.index, state.today);
     setHtml("court-table", C.renderCourtTable(s.byCourt));
     setHtml("court-bars", C.renderBars(s.byCourt.map(function (c) { return { key: c.key, count: c.count, avgRate: c.avgRate }; }), {}));
     setHtml("court-count", C.fmtNum(s.byCourt.length) + "곳");
-    var cards = s.byCourt.slice(0, 6).map(function (c) {
-      var list = C.sortItems(state.items.filter(function (i) { return i.court === c.key; }), "date").slice(0, 3);
-      return '<div class="panel panel--tight"><div class="panel__head"><h3 class="h3">' + C.escapeHtml(c.key) + "</h3>" +
-        '<span class="tag">' + c.count + "건</span></div>" +
-        '<p class="small">평균 최저가율 <b>' + C.fmtPct(c.avgRate) + "</b> · 유찰 " + c.failed + "건 · 다음 기일 " + C.fmtDate(c.nextDate) + "</p>" +
-        list.map(function (it) { return C.renderCompactRow(it, state.today); }).join("") +
-        '<a class="btn btn-ghost btn-sm mt-8" href="search.html?court=' + encodeURIComponent(c.key) + '">이 법원 물건 보기</a></div>';
-    }).join("");
-    setHtml("court-cards", cards);
+    setHtml("court-cards", '<p class="empty">물건 목록을 불러오는 중…</p>');
+
+    whenItems(function () {
+      dataNotice();
+      var full = C.stats(state.items, state.today);
+      var cards = full.byCourt.slice(0, 6).map(function (c) {
+        var list = C.sortItems(state.items.filter(function (i) { return i.court === c.key; }), "date").slice(0, 3);
+        return '<div class="panel panel--tight"><div class="panel__head"><h3 class="h3">' + C.escapeHtml(c.key) + "</h3>" +
+          '<span class="tag">' + c.count + "건</span></div>" +
+          '<p class="small">평균 최저가율 <b>' + C.fmtPct(c.avgRate) + "</b> · 유찰 " + c.failed + "건 · 다음 기일 " + C.fmtDate(c.nextDate) + "</p>" +
+          list.map(function (it) { return C.renderCompactRow(it, state.today); }).join("") +
+          '<a class="btn btn-ghost btn-sm mt-8" href="search.html?court=' + encodeURIComponent(c.key) + '">이 법원 물건 보기</a></div>';
+      }).join("");
+      setHtml("court-cards", cards);
+    });
   }
 
   function initRegions() {
-    var s = C.stats(state.items, state.today);
+    var s = C.statsFromIndex(state.index, state.today);
     setHtml("region-bars", C.renderBars(s.bySido, { href: "search.html" }));
     setHtml("region-total", C.fmtNum(s.total) + "건");
     var rows = s.bySido.map(function (r) {
@@ -634,22 +785,12 @@
     }).join("");
     setHtml("region-table", '<div class="table-wrap"><table class="table"><thead><tr><th>시·도</th><th>진행</th><th>평균 최저가율</th><th>최저가 합계</th><th>다음 매각기일</th></tr></thead><tbody>' + rows + "</tbody></table></div>");
 
-    var gugun = {};
-    state.items.forEach(function (it) {
-      var k = it.region.sido + " " + it.region.sigungu;
-      if (!gugun[k]) gugun[k] = { key: k, count: 0, rates: [], min: 0, sido: it.region.sido, sigungu: it.region.sigungu };
-      gugun[k].count += 1;
-      gugun[k].rates.push(it.minRate);
-      gugun[k].min += it.minPrice;
-    });
-    var top = Object.keys(gugun).map(function (k) {
-      var g = gugun[k];
-      return { key: g.sigungu, count: g.count, avgRate: Math.round(C.avg(g.rates) * 10) / 10, sido: g.sido, sigungu: g.sigungu, min: g.min };
-    }).sort(function (a, b) { return b.count - a.count || a.avgRate - b.avgRate; }).slice(0, 12);
+    /* 시·군·구 표는 요약 인덱스의 집계를 그대로 쓴다 */
+    var top = (s.bySigungu || []).slice(0, 12);
     setHtml("region-gugun", '<div class="table-wrap"><table class="table"><thead><tr><th>시·군·구</th><th>진행</th><th>평균 최저가율</th><th>최저가 합계</th><th></th></tr></thead><tbody>' +
       top.map(function (g) {
         return "<tr><th scope=\"row\">" + C.escapeHtml(g.sido) + " " + C.escapeHtml(g.sigungu) + "</th><td>" + g.count + "건</td><td>" +
-          C.fmtPct(g.avgRate) + "</td><td>" + C.fmtWon(g.min) + '</td><td><a class="link" href="search.html?sido=' + encodeURIComponent(g.sido) + '">보기</a></td></tr>';
+          C.fmtPct(g.avgRate) + "</td><td>" + C.fmtWon(g.minPriceSum) + '</td><td><a class="link" href="search.html?sido=' + encodeURIComponent(g.sido) + '">보기</a></td></tr>';
       }).join("") + "</tbody></table></div>");
   }
 
@@ -668,10 +809,14 @@
   function initCalculators() {
     /* ---- 1) 입찰가 계산기 ---- */
     var itemSel = $("bid-item");
-    if (itemSel && state.items.length) {
-      itemSel.innerHTML = '<option value="">직접 입력</option>' + state.items.map(function (it) {
-        return '<option value="' + C.escapeHtml(it.id) + '">' + C.escapeHtml(it.region.sigungu + " " + it.usage + " · " + it.caseNo) + "</option>";
-      }).join("");
+    if (itemSel) {
+      /* 물건 목록은 이 페이지에서 필요할 때(청크 도착 후) 채운다 */
+      whenItems(function () {
+        if (!state.items.length) return;
+        itemSel.innerHTML = '<option value="">직접 입력</option>' + state.items.map(function (it) {
+          return '<option value="' + C.escapeHtml(it.id) + '">' + C.escapeHtml(it.region.sigungu + " " + it.usage + " · " + it.caseNo) + "</option>";
+        }).join("");
+      });
       itemSel.addEventListener("change", function () {
         var id = itemSel.value;
         var it = null;
@@ -679,8 +824,11 @@
         if (!it) return;
         if ($("bid-appraisal")) $("bid-appraisal").value = Math.round(it.appraisal / 10000);
         if ($("bid-target")) $("bid-target").value = Math.max(50, Math.round(it.minRate));
-        if ($("bid-market")) $("bid-market").value = Math.round(((it.market.comps[0] || {}).price || it.appraisal) / 10000);
-        if ($("bid-accepted")) $("bid-accepted").value = ((it.rights.accepted || []).reduce(function (s, a) { return s + (a.amount || 0); }, 0)) / 10000;
+        if ($("bid-market")) {
+          var comp = (it.market && it.market.comps && it.market.comps[0]) ? it.market.comps[0].price : it.appraisal;
+          $("bid-market").value = Math.round(comp / 10000);
+        }
+        if ($("bid-accepted")) $("bid-accepted").value = (((it.rights || {}).accepted || []).reduce(function (s, a) { return s + (a.amount || 0); }, 0)) / 10000;
         if ($("bid-rent")) $("bid-rent").value = ((it.rent || {}).monthly || 0) / 10000;
         bidRun();
       });
@@ -870,21 +1018,14 @@
   }
 
   /* ------------------------------------------------------------ 부트 */
-  loadData().then(function () {
-    dataNotice();
-    var page = document.body.getAttribute("data-page");
-    try {
-      if (page === "home") initHome();
-      else if (page === "search") initSearch();
-      else if (page === "item") initItem();
-      else if (page === "calendar") initCalendar();
-      else if (page === "courts") initCourts();
-      else if (page === "regions") initRegions();
-      else if (page === "calculators") initCalculators();
-      else if (page === "glossary") initGlossary();
-    } catch (e) {
-      if (window.console && console.error) console.error("[auction] page init failed", e);
-    }
+  /* 페이지별로 필요한 데이터가 다르다.
+     · 요약 인덱스만 있으면 되는 곳: home(첫 화면)·courts·regions·calendar(달력)
+     · 물건 목록까지 받는 곳: search·home(목록)·calendar(그날 물건)·courts(법원별 물건)·calculators
+     · 물건 1건만 받는 곳: item
+     · 아예 필요 없는 곳: guide·glossary·privacy */
+  var NEEDS_DATA = { home: 1, search: 1, item: 1, calendar: 1, courts: 1, regions: 1, calculators: 1 };
+
+  function finish() {
     refreshAds();
     var y = $("year");
     if (y) y.textContent = String(new Date().getFullYear());
@@ -895,5 +1036,38 @@
         navigator.serviceWorker.register("sw.js").catch(function () { /* 등록 실패는 무시 */ });
       });
     }
-  });
+  }
+
+  function start(page) {
+    dataNotice();
+    try {
+      if (page === "home") initHome();
+      else if (page === "search") {
+        setHtml("result-list", '<p class="empty">물건 목록을 불러오는 중…</p>');
+        whenItems(initSearch);
+      } else if (page === "item") loadItem(qs("id"), initItem);
+      else if (page === "calendar") initCalendar();
+      else if (page === "courts") initCourts();
+      else if (page === "regions") initRegions();
+      else if (page === "calculators") initCalculators();
+      else if (page === "glossary") initGlossary();
+    } catch (e) {
+      if (window.console && console.error) console.error("[auction] page init failed", e);
+    }
+    finish();
+  }
+
+  (function boot() {
+    var page = document.body.getAttribute("data-page") || "";
+    if (!NEEDS_DATA[page]) { start(page); return; }
+    fetchJson(INDEX_URL, { cache: "no-store" }).then(function (ix) {
+      state.index = ix || {};
+      state.meta = (ix && ix.meta) || {};
+      start(page);
+    }, function () {
+      // 요약 인덱스를 받지 못해도 물건 목록·개별 물건은 시도한다
+      state.index = null;
+      start(page);
+    });
+  })();
 })();

@@ -44,8 +44,12 @@
 |---|---|
 | `scripts/collect_onbid.py` | 공공데이터포털 온비드 부동산 물건목록 API → `data/auctions.json` 병합 |
 | `scripts/collect_courtauction.py` | 법원경매정보 저부하(2.5초+) 수집 / 직접 만든 목록 가져오기, 이름 비식별화 |
-| `scripts/build_web_data.py` | JSON → `assets/auctions-data.js` (오프라인·file:// 대비) |
+| `scripts/build_web_data.py` | JSON → `data/index.json`(요약) · `data/items-N.json`(목록 청크) · `data/item/<id>.json`(물건 1건) |
 | `.github/workflows/update-auctions.yml` | 매일 05:30 KST 자동 수집·커밋 |
+
+화면은 요약 인덱스(`data/index.json`, 약 30KB)로 먼저 그리고, 목록·검색은 청크를 비동기로
+받습니다. 물건 상세는 그 물건 파일(약 1.8KB) 하나만 받습니다. 버전(`?v=`)이 같으면 다시
+받지 않습니다.
 
 예시·더미 물건은 두지 않습니다. 수집된 실제 물건만 보여 주고, 데이터가 비어 있으면 화면에
 “아직 수집된 물건이 없습니다” 안내만 표시합니다(임시 물건을 대신 채우지 않음).

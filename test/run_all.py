@@ -572,9 +572,24 @@ def check_gate():
 
 
 def check_page_init():
-    """각 페이지를 실제 DOM 흉내로 부팅해 (1) 없는 id 참조, (2) 런타임 예외를 찾는다."""
+    """각 페이지를 실제 DOM 흉내로 부팅해 (1) 없는 id 참조, (2) 런타임 예외, (3) 실제 렌더 내용을 찾는다.
+
+    분할 데이터 구조를 그대로 흉내 낸다: fetch(url) 은 data/index.json·목록 청크·
+    개별 물건 파일을 각각 돌려준다(없는 경로는 404).
+    """
+    import build_web_data  # scripts/ 의 파일 이름 규칙(safe_name)을 같이 쓴다
+
     with open(os.path.join(ROOT, "data", "auctions.json"), encoding="utf-8") as f:
         data_json = f.read()
+    raw = json.loads(data_json)
+    index = json.loads(read("data/index.json"))
+    first_item = raw["items"][0]
+    files = {"data/index.json": index}
+    for path in index["build"]["chunks"]:
+        files[path] = json.loads(read(path))
+    files["data/item/%s.json" % build_web_data.safe_name(first_item["id"])] = first_item
+    served = [it for it in raw["items"] if not build_web_data.is_sample(it)]
+    C_fmt_num_total = format(len(served), ",")
     app = read("assets/app.js")
     core = read("assets/core.js")
 
@@ -632,10 +647,16 @@ globalThis.console = { error: function () { __errors.push(Array.prototype.slice.
 // 동기 thenable: quickjs 마이크로태스크 펌프 없이도 앱 초기화를 그대로 실행한다.
 function __T(v, err) {
   return {
-    then: function (cb) {
-      if (err) return __T(null, err);
-      try { var r = cb(v); return (r && typeof r.then === 'function') ? r : __T(r); }
-      catch (e) { return __T(null, e); }
+    then: function (cb, eb) {
+      if (err) {
+        if (!eb) return __T(null, err);
+        try { var r2 = eb(err); return (r2 && typeof r2.then === 'function') ? r2 : __T(r2); }
+        catch (e2) { return __T(null, e2); }
+      }
+      try {
+        var r3 = cb ? cb(v) : v;
+        return (r3 && typeof r3.then === 'function') ? r3 : __T(r3);
+      } catch (e3) { return __T(null, e3); }
     },
     catch: function (cb) {
       if (!err) return this;
@@ -644,10 +665,13 @@ function __T(v, err) {
     }
   };
 }
-globalThis.fetch = function () {
-  return __T({ ok: true, json: function () { return __T(__DATA); } });
+globalThis.fetch = function (url) {
+  var key = String(url).split('?')[0];
+  if (!__FILES.hasOwnProperty(key)) {
+    return __T({ ok: false, status: 404, json: function () { return __T(null); } });
+  }
+  return __T({ ok: true, status: 200, json: function () { return __T(__FILES[key]); } });
 };
-globalThis.__DATA = DATA;
 """
 
     scenarios = [
@@ -678,6 +702,7 @@ globalThis.__DATA = DATA;
             "var PAGE = " + json.dumps(name) + ";"
             + "var SEARCH = " + json.dumps(search) + ";"
             + "var DATA = " + data_json + ";"
+            + "var __FILES = " + json.dumps(files, ensure_ascii=False) + ";"
             + "var __DEFAULTS = " + json.dumps(defaults) + ";" + shim
             + "var __IDLIST = " + json.dumps(ids) + ";"
             + "for (var i2 = 0; i2 < __IDLIST.length; i2++) __ids[__IDLIST[i2]] = true;"
@@ -707,10 +732,32 @@ globalThis.__DATA = DATA;
             }.get(page, [])
             empty = [eid for eid in expect if not json.loads(ctx.eval(
                 "JSON.stringify((__els[%s] && __els[%s].innerHTML || '').length)" % (json.dumps(eid), json.dumps(eid))))]
+            # 데이터가 실제로 도착해 그려졌는지 — '불러오는 중' 자리표시자가 남아 있으면 실패
+            rendered = json.loads(ctx.eval(
+                "JSON.stringify(Object.keys(__els).map(function(k){return __els[k].innerHTML;}).join('\\n'))"))
+            still_loading = "불러오는 중" in rendered
+            content = {
+                "index.html": [("home-stats", C_fmt_num_total), ("home-popular", "item-card"), ("home-day-title", "건"), ("home-courts", "온비드")],
+                "search.html": [("result-count", "건"), ("result-list", "item-card")],
+                "item.html": [("item-head", first_item["region"]["sigungu"]), ("item-facts", "감정가")],
+                "calendar.html": [("cal-total", "건"), ("cal-grid", "cal__day"), ("cal-day-count", "건")],
+                "courts.html": [("court-table", "온비드"), ("court-cards", "이 법원 물건 보기")],
+                "regions.html": [("region-table", "<table"), ("region-gugun", "<table")],
+            }.get(page, [])
+            missing_text = []
+            for eid, needle in content:
+                got = json.loads(ctx.eval(
+                    "JSON.stringify((__els[%s] && __els[%s].innerHTML || ''))" % (json.dumps(eid), json.dumps(eid))))
+                if needle not in got:
+                    missing_text.append("%s:%s" % (eid, needle))
             if errs:
                 bad(f"페이지 초기화 {page}", " / ".join(errs)[:300])
             elif empty:
                 bad(f"렌더 결과 비어 있음 {page}", ",".join(empty))
+            elif still_loading:
+                bad(f"데이터 미도착 {page}", "'불러오는 중' 자리표시자가 남아 있음")
+            elif missing_text:
+                bad(f"렌더 내용 불일치 {page}", ",".join(missing_text)[:200])
             elif miss:
                 bad(f"없는 id 참조 {page}", ",".join(sorted(set(miss))))
             elif page == "calculators.html" and "0만원 시세" in json.loads(ctx.eval("JSON.stringify((__els['bid-result']||{}).innerHTML||'')")):
@@ -938,20 +985,230 @@ def check_data():
     else:
         ok("meta.source 실데이터 표기 (" + str(d["meta"].get("source")) + ")")
 
-    # JS 사본 동기화
-    with open(os.path.join(ROOT, "assets", "auctions-data.js"), encoding="utf-8") as f:
-        js = f.read()
-    if f'"count":{len(items)}' not in js.replace(" ", ""):
-        warn("auctions-data.js", "건수 표기가 JSON과 다를 수 있음")
+    # 웹용 분할 데이터 동기화 — data/index.json · data/items-N.json · data/item/<id>.json
+    check_split_data(items, d["meta"])
+
+
+def read_json(rel):
+    with open(os.path.join(ROOT, rel), encoding="utf-8") as f:
+        return json.load(f)
+
+
+def _safe(name, value):
+    """자바스크립트 문자열 리터럴로 안전하게 넣기"""
+    return json.dumps(value).replace("</", "<\\/")
+
+
+def check_split_data(items, src_meta):
+    """build_web_data.py 가 만든 분할 데이터가 원본과 같은지, 크기가 예산 안인지 확인한다."""
+    import build_web_data
+
+    if os.path.exists(os.path.join(ROOT, "assets", "auctions-data.js")):
+        bad("옛 단일 데이터 파일", "assets/auctions-data.js 가 남아 있음")
+    else:
+        ok("옛 단일 JS 데이터 없음(초기 로딩 4.8MB 제거)")
+
     try:
-        payload = js[js.index("window.AUCTION_DATA = ") + len("window.AUCTION_DATA = "):].rstrip().rstrip(";")
-        copy = json.loads(payload)
-        if len(copy["items"]) != len(items):
-            bad("JS 사본 건수", f"{len(copy['items'])} vs {len(items)}")
-        else:
-            ok("JS 사본 동기화")
+        index = read_json("data/index.json")
     except Exception as e:  # noqa: BLE001
-        bad("JS 사본 파싱", str(e)[:200])
+        bad("data/index.json", str(e)[:200])
+        return
+
+    if index.get("meta", {}).get("count") != len(items):
+        bad("index 건수", "%s vs %s" % (index.get("meta", {}).get("count"), len(items)))
+    elif index.get("totals", {}).get("total") != len(items):
+        bad("index totals.total", str(index.get("totals", {}).get("total")))
+    else:
+        ok("요약 인덱스 건수 일치")
+
+    by_date_sum = sum((index.get("byDate") or {}).values())
+    by_sido = index.get("bySido") or []
+    sido_sum = sum(r.get("count", 0) for r in by_sido)
+    if by_date_sum != len(items):
+        bad("index byDate 합계", "%s vs %s" % (by_date_sum, len(items)))
+    elif sido_sum != len(items):
+        bad("index bySido 합계", "%s vs %s" % (sido_sum, len(items)))
+    else:
+        ok("요약 인덱스 집계 합계 일치")
+
+    # 목록 청크: 합치면 원본과 완전히 같아야 한다(필드 하나도 빠지면 안 됨)
+    chunks = (index.get("build") or {}).get("chunks") or []
+    if len(chunks) < 2:
+        bad("목록 청크 수", str(len(chunks)))
+    got = []
+    for path in chunks:
+        try:
+            got.extend(read_json(path)["items"])
+        except Exception as e:  # noqa: BLE001
+            bad("목록 청크 읽기", "%s: %s" % (path, str(e)[:120]))
+            return
+    got_ids = [i["id"] for i in got]
+    dup = len(got_ids) - len(set(got_ids))
+    src = {i["id"]: i for i in items}
+    mismatch = sum(1 for it in got if src.get(it["id"]) != it)
+    if dup:
+        bad("목록 청크 중복", str(dup))
+    elif len(got) != len(items):
+        bad("목록 청크 건수", "%s vs %s" % (len(got), len(items)))
+    elif mismatch or (set(got_ids) ^ set(src)):
+        bad("목록 청크 내용 불일치", str(mismatch))
+    else:
+        ok("목록 청크 %d개 = 원본 %d건 (필드 손실 없음)" % (len(chunks), len(items)))
+
+    # 개별 물건 파일: 모든 물건에 대해 원본과 같아야 하고, 남는 파일이 없어야 한다
+    item_dir = os.path.join(ROOT, "data", "item")
+    names = set(os.listdir(item_dir)) if os.path.isdir(item_dir) else set()
+    expect = set(build_web_data.safe_name(i["id"]) + ".json" for i in items)
+    if names != expect:
+        bad("물건 상세 파일 목록", "있어야 %d · 실제 %d · 차이 %d" % (len(expect), len(names), len(expect ^ names)))
+    else:
+        ok("물건 상세 파일 %d개 = 물건 수" % len(expect))
+    bad_detail = []
+    for it in items[:400]:
+        try:
+            if read_json("data/item/%s.json" % build_web_data.safe_name(it["id"])) != it:
+                bad_detail.append(it["id"])
+        except Exception:  # noqa: BLE001
+            bad_detail.append(it["id"])
+    if bad_detail:
+        bad("물건 상세 내용", str(bad_detail[:5]))
+    else:
+        ok("물건 상세 파일 내용 = 원본(표본 400건)")
+
+    # 크기 예산 — 첫 화면이 무거워지지 않도록
+    def size(rel):
+        return os.path.getsize(os.path.join(ROOT, rel))
+
+    ix_size = size("data/index.json")
+    if ix_size > 120 * 1024:
+        bad("요약 인덱스 크기", "%s B (120KB 초과)" % format(ix_size, ","))
+    else:
+        ok("요약 인덱스 %s B (첫 화면용)" % format(ix_size, ","))
+    big = [(p, size(p)) for p in chunks if size(p) > 1800 * 1024]
+    if big:
+        bad("목록 청크 크기", str(big))
+    elif chunks:
+        ok("목록 청크 최대 %s B" % format(max(size(p) for p in chunks), ","))
+    biggest = max([os.path.getsize(os.path.join(item_dir, n)) for n in names] or [0])
+    if biggest > 64 * 1024:
+        bad("물건 상세 파일 크기", "%s B" % format(biggest, ","))
+    else:
+        ok("물건 상세 최대 %s B (상세 페이지는 1건만 받음)" % format(biggest, ","))
+
+    # 앱이 물건 파일 이름을 같은 규칙으로 찾는지(core.js itemFileName)
+    first_id = items[0]["id"]
+    try:
+        js = (
+            "globalThis.window = globalThis;\n var module = { exports: {} };\n"
+            + read("assets/core.js")
+            + "\nvar C = module.exports;\nglobalThis.__OUT = C.itemFileName(" + _safe("id", first_id) + ");"
+        )
+        ctx = quickjs.Context()
+        ctx.eval(js)
+        js_name = ctx.eval("globalThis.__OUT")
+        py_name = build_web_data.safe_name(first_id)
+        if js_name != py_name:
+            bad("itemFileName 규칙", "%s vs %s" % (js_name, py_name))
+        else:
+            ok("물건 파일 이름 규칙 일치(core.js = build 스크립트)")
+        # 특수 문자 id 도 같은 이름이 되는지
+        weird = ["A B/한글#1", "a%20b", "../../etc/passwd", "ONBID-x_y.z~1"]
+        pairs = [(w, build_web_data.safe_name(w)) for w in weird]
+        pairs_js = "[" + ",".join("[%s, C.itemFileName(%s)]" % (_safe("w", a), _safe("c", a)) for a, _ in pairs) + "]"
+        ctx.eval("globalThis.__PAIRS = JSON.stringify((function(){var out=[];"
+                 "var list=" + pairs_js + ";for(var i=0;i<list.length;i++){out.push([list[i][0],list[i][1]]);}return out;})());")
+        bad_pairs = [(a, b, jsb) for (a, b), (_, jsb) in zip(pairs, json.loads(ctx.eval("globalThis.__PAIRS"))) if b != jsb]
+        if bad_pairs:
+            bad("itemFileName 특수문자", str(bad_pairs[:3]))
+        else:
+            ok("itemFileName 특수문자·경로문자 처리 일치")
+    except Exception as e:  # noqa: BLE001
+        bad("itemFileName 규칙", str(e)[:200])
+
+
+def check_index_parity():
+    """요약 인덱스(data/index.json)만으로 그린 값이 전체 목록으로 계산한 값과 같은지.
+
+    core.js 의 statsFromIndex / calendarFromCounts 가 stats / calendar 와
+    어긋나면 첫 화면 숫자가 틀어진다. 그래서 전 월·전 집계를 직접 비교한다.
+    """
+    index = read_json("data/index.json")
+    raw = read_json("data/auctions.json")
+    js = (
+        "globalThis.window = globalThis; var module = { exports: {} };"
+        + read("assets/core.js")
+        + ";var C = module.exports; var D = " + json.dumps(raw, ensure_ascii=False)
+        + ";var IX = " + json.dumps(index, ensure_ascii=False) + ";"
+        + "var t = '2026-12-17';"
+        + "var a = C.stats(D.items, t), b = C.statsFromIndex(IX, t);"
+        + "function pick(s) { return { total:s.total, today:s.today, week:s.week, newCount:s.newCount,"
+        + " failed:s.failed, onbid:s.onbid, court:s.court, avgRate:s.avgRate, avgDiscount:s.avgDiscount,"
+        + " minPriceSum:s.minPriceSum,"
+        + " bySido:s.bySido.map(function(r){return {key:r.key,count:r.count,avgRate:r.avgRate,minPriceSum:r.minPriceSum,nextDate:r.nextDate};}),"
+        + " byCourt:s.byCourt.map(function(r){return {key:r.key,count:r.count,avgRate:r.avgRate,failed:r.failed,nextDate:r.nextDate,sum:r.sum};}),"
+        + " byUsage:s.byUsage.map(function(r){return {key:r.key,count:r.count,avgRate:r.avgRate};}) }; }"
+        + "globalThis.__A = JSON.stringify(pick(a));"
+        + "globalThis.__B = JSON.stringify(pick(b));"
+        + "var months = {}; D.items.forEach(function(i){ months[i.auctionDate.slice(0,7)] = 1; });"
+        + "globalThis.__CAL = [];"
+        + "Object.keys(months).forEach(function(k){ var p = k.split('-'); var y = +p[0], m = +p[1];"
+        + " if (JSON.stringify(C.calendar(D.items,y,m)) !== JSON.stringify(C.calendarFromCounts(IX.byDate,y,m))) globalThis.__CAL.push(k); });"
+        + "globalThis.__CAL = JSON.stringify(globalThis.__CAL);"
+    )
+    try:
+        ctx = quickjs.Context()
+        ctx.set_time_limit(30)
+        ctx.eval(js)
+        a = json.loads(ctx.eval("globalThis.__A"))
+        b = json.loads(ctx.eval("globalThis.__B"))
+        diff = [k for k in a if a[k] != b.get(k)]
+        if diff:
+            bad("요약 인덱스 = 전체 집계", ",".join(diff) + " 값이 다름")
+        else:
+            ok("요약 인덱스 = 전체 목록 집계 (통계 10항목·시도·법원·용도·오늘·7일)")
+        cal_bad = json.loads(ctx.eval("globalThis.__CAL"))
+        if cal_bad:
+            bad("요약 인덱스 달력", ",".join(cal_bad) + " 월이 다름")
+        else:
+            ok("요약 인덱스 달력 = 전체 달력 (모든 월)")
+    except Exception as e:  # noqa: BLE001
+        bad("요약 인덱스 비교", str(e)[:300])
+
+
+def check_initial_payload():
+    """첫 화면이 받는 JS 크기 — 물건 데이터 4.8MB 가 다시 <script> 로 돌아오지 않게 한다."""
+    data_pages = 0
+    total_by_page = {}
+    for page in PAGES:
+        body = read(page)
+        srcs = re.findall(r'<script[^>]+src="([^"]+)"', body)
+        local = [s for s in srcs if not s.startswith(("http", "//"))]
+        if any("auctions-data" in s for s in local):
+            bad("초기 데이터 스크립트 " + page, "auctions-data.js 가 다시 들어옴")
+            continue
+        total = 0
+        for s in local:
+            path = urllib.parse.urlsplit(s).path.lstrip("/")
+            if path and os.path.exists(os.path.join(ROOT, path)):
+                total += os.path.getsize(os.path.join(ROOT, path))
+        total_by_page[page] = total
+        data_pages += 1
+    if not total_by_page:
+        bad("초기 스크립트 크기", "측정할 페이지 없음")
+        return
+    biggest = max(total_by_page.items(), key=lambda kv: kv[1])
+    if biggest[1] > 260 * 1024:
+        bad("초기 스크립트 크기", "%s %s B (260KB 초과)" % (biggest[0], format(biggest[1], ",")))
+    else:
+        ok("초기 스크립트 최대 %s B (%s) · 물건 데이터 스크립트 없음" % (format(biggest[1], ","), biggest[0]))
+    if "assets/app.js" not in read("index.html"):
+        bad("index.html app.js", "로더가 없음")
+    # 목록 청크·개별 물건 파일 경로가 index.json 안내와 실제 파일이 맞는지
+    index = read_json("data/index.json")
+    for path in (index.get("build") or {}).get("chunks") or []:
+        if not os.path.exists(os.path.join(ROOT, path)):
+            bad("청크 경로", path)
+    ok("data/index.json 의 청크 경로 %d개 확인" % len((index.get("build") or {}).get("chunks") or []))
 
 
 def check_site_files():
@@ -1117,6 +1374,10 @@ def main():
         check_sql()
         print("▶ 데이터 정합성")
         check_data()
+        print("▶ 요약 인덱스 정합성")
+        check_index_parity()
+        print("▶ 초기 로딩 크기")
+        check_initial_payload()
         print("▶ 사이트 구성 파일")
         check_site_files()
     finally:

@@ -10,5 +10,9 @@
 /config.js
   Cache-Control: public, max-age=300
 
-/data/auctions.json
+/data/*
   Cache-Control: public, max-age=600
+
+# 요약 인덱스는 항상 최신을 확인한다(와일드카드 규칙보다 뒤에 두어 우선 적용)
+/data/index.json
+  Cache-Control: public, max-age=0, must-revalidate

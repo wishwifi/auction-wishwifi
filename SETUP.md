@@ -37,17 +37,19 @@ work/auction-wishwifi/
 ├─ 404.html
 ├─ config.js             ★ 운영 설정(애드센스·Supabase·게이트)
 ├─ data/auctions.json    ★ 데이터 원본
+├─ data/index.json       요약 인덱스(첫 화면용, 자동 생성)
+├─ data/items-1~4.json   목록 청크(검색·캘린더용, 자동 생성)
+├─ data/item/<id>.json   물건 상세 1건(자동 생성)
 ├─ assets/
 │  ├─ style.css          디자인 (390px~1280px 반응형)
 │  ├─ core.js            순수 로직(필터·통계·캘린더·계산기·렌더러) — 테스트 대상
 │  ├─ gate.js            열람 게이트 / 카카오 로그인 / 체류 타이머 / 관리자 무제한
 │  ├─ app.js             페이지별 화면 조립
 │  ├─ ads.js             애드센스 슬롯 초기화
-│  ├─ auctions-data.js   data/auctions.json 의 JS 사본(자동 생성)
 │  └─ icons/             PWA 아이콘 192·512·maskable
 ├─ supabase/schema.sql   ★ 테이블·RLS·RPC (하루 15건 상한 포함)
 ├─ scripts/
-│  ├─ build_web_data.py       JSON → JS 사본
+│  ├─ build_web_data.py       JSON → 요약 인덱스·목록 청크·물건 상세 파일
 │  ├─ make_icons.py           아이콘 생성
 │  ├─ common.py               공용(비식별화·병합)
 │  ├─ collect_onbid.py        온비드 공공데이터 수집기
@@ -67,8 +69,10 @@ python3 -m http.server 8099
 # 브라우저: http://localhost:8099/
 ```
 
-`file://` 로 열면 `fetch('data/auctions.json')` 이 막히지만,
-`assets/auctions-data.js` 사본으로 자동 전환되어 화면은 정상 동작합니다.
+화면은 `data/index.json`(요약)을 먼저 받고, 목록·검색은 `data/items-N.json` 청크를, 물건 상세는
+`data/item/<id>.json` 한 건만 받습니다. 예전처럼 4.8MB `assets/auctions-data.js` 를 먼저 받지
+않습니다. 로컬은 반드시 `http://localhost` 로 열어 주세요(`file://` 에서는 fetch 가 막혀
+목록이 비어 보입니다).
 
 검증 스크립트:
 

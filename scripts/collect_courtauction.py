@@ -263,7 +263,7 @@ def main() -> int:
         import build_web_data
         build_web_data.main()
     except Exception as e:  # noqa: BLE001
-        common.log(f"assets/auctions-data.js 갱신 실패(무시): {e}")
+        common.log(f"웹 데이터(분할) 갱신 실패(무시): {e}")
     return 0
 
 

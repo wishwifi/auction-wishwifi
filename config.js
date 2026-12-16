@@ -62,11 +62,17 @@ window.AUCTION_CONFIG = {
   },
 
   /* --- 데이터 -----------------------------------------------------------
-     수집된 실제 물건만 씁니다. data/auctions.json 이 비어 있으면
-     임시·예시 물건을 채우지 않고 “아직 수집된 물건이 없습니다” 안내를 보입니다. */
+     수집된 실제 물건만 씁니다. 물건이 없으면 임시·예시 물건을 채우지 않고
+     “아직 수집된 물건이 없습니다” 안내를 보입니다.
+
+     데이터는 세 가지로 나뉘어 있습니다(scripts/build_web_data.py 가 생성).
+       data/index.json     첫 화면용 요약(집계) — 작음
+       data/items-<n>.json 목록·검색·캘린더용 물건 묶음(청크)
+       data/item/<id>.json 물건 상세 1건
+     실제 청크 목록은 index.json 의 build.chunks 가 알려 줍니다. */
   data: {
-    url: "data/auctions.json",
-    fallback: "assets/auctions-data.js"
+    index: "data/index.json",
+    itemDir: "data/item/"
   },
 
   /* --- 카카오 -----------------------------------------------------------

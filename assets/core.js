@@ -399,17 +399,48 @@
     };
   }
 
+  /* ---------------------------------------------------------------- 요약 인덱스
+     data/index.json(요약 인덱스)만으로 화면 첫 부분을 그릴 수 있게,
+     stats()·calendar() 와 똑같은 모양의 값을 만들어 준다.
+     (오늘 날짜에 따라 달라지는 오늘·7일 내 건수는 날짜별 건수로 계산한다.) */
+  function statsFromIndex(ix, today) {
+    ix = ix || {};
+    var t = today || todayIso();
+    var byDate = ix.byDate || {};
+    var week = 0;
+    var dates = Object.keys(byDate);
+    for (var i = 0; i < dates.length; i++) {
+      var d = daysBetween(t, dates[i]);
+      if (d !== null && d >= 0 && d <= 7) week += byDate[dates[i]];
+    }
+    var sum = ix.totals || {};
+    return {
+      total: sum.total || 0,
+      today: byDate[t] || 0,
+      week: week,
+      newCount: sum.newCount || 0,
+      failed: sum.failed || 0,
+      onbid: sum.onbid || 0,
+      court: sum.court || 0,
+      avgRate: sum.avgRate || 0,
+      avgDiscount: sum.avgDiscount || 0,
+      minPriceSum: sum.minPriceSum || 0,
+      bySido: ix.bySido || [],
+      byCourt: ix.byCourt || [],
+      byUsage: ix.byUsage || [],
+      bySigungu: ix.bySigungu || [],
+      upcoming: []
+    };
+  }
+
   /* ---------------------------------------------------------------- 캘린더 */
-  /** 해당 월의 주 단위 배열. 각 셀: {iso, day, count, inMonth} */
-  function calendar(items, year, month) {
+  /** 날짜별 건수만으로 만드는 달력 (요약 인덱스로 첫 화면을 그릴 때) */
+  function calendarFromCounts(counts, year, month) {
+    counts = counts || {};
     var first = new Date(year, month - 1, 1);
     var startPad = first.getDay();
     var daysInMonth = new Date(year, month, 0).getDate();
     var prevMonthDays = new Date(year, month - 1, 0).getDate();
-    var counts = {};
-    (items || []).forEach(function (it) {
-      counts[it.auctionDate] = (counts[it.auctionDate] || 0) + 1;
-    });
     var cells = [];
     var i;
     for (i = startPad - 1; i >= 0; i--) {
@@ -426,9 +457,49 @@
     }
     var weeks = [];
     for (i = 0; i < cells.length; i += 7) weeks.push(cells.slice(i, i + 7));
-    return { year: year, month: month, weeks: weeks, total: (items || []).filter(function (it) {
-      return it.auctionDate.slice(0, 7) === year + "-" + pad2(month);
-    }).length, counts: counts };
+    var prefix = year + "-" + pad2(month);
+    var total = 0;
+    var keys = Object.keys(counts);
+    for (i = 0; i < keys.length; i++) if (keys[i].slice(0, 7) === prefix) total += counts[keys[i]];
+    return { year: year, month: month, weeks: weeks, total: total, counts: counts };
+  }
+
+  /** 해당 월의 주 단위 배열. 각 셀: {iso, day, count, inMonth} */
+  function calendar(items, year, month) {
+    var counts = {};
+    (items || []).forEach(function (it) {
+      counts[it.auctionDate] = (counts[it.auctionDate] || 0) + 1;
+    });
+    return calendarFromCounts(counts, year, month);
+  }
+
+  /** 물건 id -> 상세 JSON 파일 이름 (scripts/build_web_data.py 의 safe_name 과 같은 규칙)
+     A-Z a-z 0-9 - _ . ~ 만 그대로 두고 나머지는 UTF-8 바이트의 %XX 로 적는다. */
+  function itemFileName(id) {
+    var s = String(id === null || id === undefined ? "" : id);
+    var out = "";
+    for (var i = 0; i < s.length; i++) {
+      var ch = s.charAt(i);
+      var code = s.charCodeAt(i);
+      if (code < 128 && /[A-Za-z0-9\-_.~]/.test(ch)) {
+        out += ch;
+        continue;
+      }
+      var cp = code;
+      if (code >= 0xD800 && code <= 0xDBFF && i + 1 < s.length) {
+        cp = 0x10000 + ((code - 0xD800) << 10) + (s.charCodeAt(i + 1) - 0xDC00);
+        i += 1;
+      }
+      var bytes = [];
+      if (cp < 0x80) bytes = [cp];
+      else if (cp < 0x800) bytes = [0xC0 | (cp >> 6), 0x80 | (cp & 63)];
+      else if (cp < 0x10000) bytes = [0xE0 | (cp >> 12), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63)];
+      else bytes = [0xF0 | (cp >> 18), 0x80 | ((cp >> 12) & 63), 0x80 | ((cp >> 6) & 63), 0x80 | (cp & 63)];
+      for (var b = 0; b < bytes.length; b++) {
+        out += "%" + (bytes[b] < 16 ? "0" : "") + bytes[b].toString(16).toUpperCase();
+      }
+    }
+    return out || "_";
   }
 
   function shiftMonth(year, month, delta) {
@@ -1019,7 +1090,10 @@
     groupBy: groupBy,
     avg: avg,
     stats: stats,
+    statsFromIndex: statsFromIndex,
     calendar: calendar,
+    calendarFromCounts: calendarFromCounts,
+    itemFileName: itemFileName,
     shiftMonth: shiftMonth,
     computeQuota: computeQuota,
     adminLabel: adminLabel,
