@@ -809,6 +809,7 @@
   }
 
   function initApartments() {
+    dataNotice();
     var listEl = $("apt-list"), sortEl = $("apt-sort"), capEl = $("apt-capital");
     var f = { sort: qs("sort") || "score", capitalOnly: qs("cap") === "1" };
     var STEP = 30, shown = STEP;
