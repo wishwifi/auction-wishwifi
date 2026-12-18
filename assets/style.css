@@ -38,7 +38,7 @@ body {
   line-height: 1.62;
   word-break: keep-all;
   overflow-wrap: break-word;
-  padding-bottom: 76px; /* 하단 체류 게이지 */
+  padding-bottom: calc(76px + env(safe-area-inset-bottom, 0px)); /* 하단 체류 게이지 + 홈 인디케이터 */
   font-size: 15px;
 }
 img { max-width: 100%; height: auto; }
@@ -51,6 +51,31 @@ b, strong { font-weight: 700; }
 button { font-family: inherit; }
 input, select, textarea { font-family: inherit; font-size: 15px; }
 :focus-visible { outline: 3px solid #9db4f0; outline-offset: 2px; }
+
+/* ---------- Netlify free-plan badge ("Powered by Netlify") ----------
+   Netlify injects /.netlify/scripts/hud and mounts a fixed bottom-right iframe
+   (#nl-badge-frame / #nl-hud-frame) that covers the bottom stay bar (Kakao login
+   button and remaining-views meter). Hide it and cut pointer events; the bottom
+   safe area on body/.stay-bar is a second line of defence. */
+#nl-badge-frame, #nl-hud-frame, #nl-badge, #nl-tools, #nl-mini, #nl-card, #nl-pop,
+iframe[id^="nl-"], iframe[src*="netlify"], iframe[title*="Netlify" i],
+a[href*="netlify.com"], [class*="netlify"], [id*="netlify" i],
+script[data-nf-variant], [data-netlify-site-id],
+#netlify-badge, .netlify-badge, [data-netlify-badge] {
+  display: none !important;
+  visibility: hidden !important;
+  pointer-events: none !important;
+  opacity: 0 !important;
+  width: 0 !important;
+  height: 0 !important;
+  max-width: 0 !important;
+  max-height: 0 !important;
+  overflow: hidden !important;
+  border: 0 !important;
+  position: fixed !important;
+  bottom: -9999px !important;
+  right: -9999px !important;
+}
 
 .skip {
   position: absolute; left: -9999px; top: 0; background: #fff; padding: 10px 16px; z-index: 99;
@@ -105,6 +130,7 @@ input, select, textarea { font-family: inherit; font-size: 15px; }
   position: fixed; left: 0; right: 0; bottom: 0; z-index: 45;
   background: rgba(255, 255, 255, .98); border-top: 1px solid var(--line);
   box-shadow: 0 -6px 20px -16px rgba(14, 23, 38, .35);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
 }
 .stay-bar__inner {
   max-width: var(--max); margin: 0 auto; padding: 8px 16px;
@@ -479,7 +505,7 @@ main { display: block; }
 .footer-inner { grid-template-columns: 1fr 1fr; }
 }
 @media (max-width: 720px) {
-  body { font-size: 14.5px; padding-bottom: 92px; }
+  body { font-size: 14.5px; padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
   .header-inner { padding: 8px 12px; gap: 8px; }
   .site-nav { order: 3; width: 100%; margin-left: 0; padding-bottom: 2px; }
   .site-nav a { padding: 6px 8px; font-size: 13px; }
@@ -507,6 +533,8 @@ main { display: block; }
   .bar-row { grid-template-columns: 72px 1fr 96px; gap: 7px; font-size: 12px; }
   .crow { grid-template-columns: 54px 1fr; row-gap: 2px; }
   .crow__price { grid-column: 2; font-size: 12.5px; }
+  .split-cal .item-card__prices { flex-wrap: wrap; }
+  .split-cal .item-card__prices b { overflow-wrap: anywhere; }
   .stay-bar__inner { gap: 8px; padding: 7px 12px; flex-wrap: wrap; }
   .stay-bar__meter { flex-basis: 100%; order: 3; height: 20px; }
   .stay-bar__label { font-size: 11.5px; }
@@ -530,8 +558,8 @@ main { display: block; }
    모바일에서 문서 폭이 뷰포트를 넘으면 세로 스크롤 중 화면이 좌우로 흔들린다.
    clip 은 스크롤 컨테이너를 만들지 않아 sticky 헤더를 깨지 않는다. */
 html, body { max-width: 100%; }
-html { overflow-x: clip; }
-body { overflow-x: clip; }
+html { overflow-x: hidden; overflow-x: clip; }
+body { overflow-x: hidden; overflow-x: clip; }
 img, svg, video, iframe, table { max-width: 100%; }
 .wrap, main, section, .panel, .item-card, .calendar, .detail-head, .prose, .calc-card, .result-box, .adv-group { min-width: 0; }
 .header-inner > *, .site-nav, .header-tools, .stay-bar__inner > *, .section-head > *,
@@ -545,8 +573,9 @@ img, svg, video, iframe, table { max-width: 100%; }
 .site-nav { scrollbar-width: none; -ms-overflow-style: none; -webkit-overflow-scrolling: touch; }
 .site-nav::-webkit-scrollbar { display: none; height: 0; }
 .claim-row input { min-width: 0; }
-/* 홈 캘린더 2단 (인라인 스타일 대신 클래스로 두어 모바일에서 1단으로 떨어지게) */
+/* 홈 캘린더 2단 (데스크톱). 모바일 미디어쿼리에서 세로 1열로 전환한다. */
 .split-cal { grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr); }
+.split-cal > * { min-width: 0; }
 
 /* ---------------------------------------------------------------- 상세 조건 검색 */
 .adv { margin-top: 14px; border-top: 1px dashed var(--line); padding-top: 10px; }
@@ -612,7 +641,15 @@ img, svg, video, iframe, table { max-width: 100%; }
 .badge--unknown { background: #fff4e2; color: #8a4b12; border: 1px solid #edcf9f; }
 
 @media (max-width: 980px) {
+  .calc-grid.split-cal,
   .split-cal { grid-template-columns: minmax(0, 1fr); }
+  .split-cal > * { width: 100%; max-width: 100%; min-width: 0; }
+  .split-cal .crow {
+    grid-template-columns: 54px minmax(0, 1fr);
+    row-gap: 2px;
+  }
+  .split-cal .crow__price { grid-column: 2; font-size: 12.5px; white-space: normal; overflow-wrap: anywhere; }
+  .split-cal .crow__info { white-space: normal; overflow: visible; text-overflow: clip; overflow-wrap: anywhere; }
 }
 @media (max-width: 720px) {
   .adv__summary { font-size: 13.5px; }
@@ -666,7 +703,7 @@ img, svg, video, iframe, table { max-width: 100%; }
 .share-fallback p { margin: 0 0 8px; font-size: 12.5px; color: var(--ink-2); }
 .share-fallback .share-btn { font-size: 12px; padding: 8px 11px; margin-right: 6px; margin-bottom: 6px; }
 .share-toast {
-  position: fixed; left: 50%; bottom: 86px; z-index: 120; max-width: calc(100vw - 28px);
+  position: fixed; left: 50%; bottom: calc(86px + env(safe-area-inset-bottom, 0px)); z-index: 120; max-width: calc(100vw - 28px);
   transform: translate(-50%, 12px); opacity: 0; pointer-events: none; text-align: center;
   font-size: 13px; font-weight: 700; color: #fff; background: #12203a; border: 1px solid #2a56c6;
   border-radius: 12px; padding: 11px 16px; box-shadow: 0 14px 40px -18px rgba(14, 23, 38, .6);
@@ -681,7 +718,7 @@ img, svg, video, iframe, table { max-width: 100%; }
   .share-head { flex: 1 1 100%; }
   .share-actions { flex: 1 1 100%; width: 100%; }
   .share-btn { flex: 1 1 auto; padding: 10px 10px; font-size: 12px; }
-  .share-toast { bottom: 104px; }
+  .share-toast { bottom: calc(104px + env(safe-area-inset-bottom, 0px)); }
 }
 @media (max-width: 420px) {
   .share-btn { flex: 1 1 45%; font-size: 11.5px; padding: 9px 8px; }

@@ -1037,6 +1037,84 @@
     apply();
   }
 
+  /* ------------------------------------------------------------ Netlify badge shield */
+  /* Netlify's free plan injects /.netlify/scripts/hud and mounts a fixed bottom-right
+     iframe (#nl-badge-frame / #nl-hud-frame) that can sit on top of the bottom stay bar
+     (Kakao login button and remaining-views meter). style.css hides these selectors with
+     !important; this JS removes/neutralizes the nodes as soon as they appear (also for
+     later DOM insertions via MutationObserver). The safe-area bottom padding on body and
+     .stay-bar is a second line of defence. */
+  var NL_HUD_SELECTOR = '#nl-badge-frame, #nl-hud-frame, #nl-badge, #nl-tools, #nl-mini, #nl-card, #nl-pop, ' +
+    'iframe[id^="nl-"], iframe[src*="netlify"], iframe[title*="Netlify"], ' +
+    'a[href*="netlify.com"], [class*="netlify"], [id*="netlify"], ' +
+    'script[data-nf-variant], [data-netlify-site-id], ' +
+    '#netlify-badge, .netlify-badge, [data-netlify-badge]';
+
+  function neutralizeNetlifyNode(node) {
+    if (!node || !node.style) return;
+    try {
+      var st = node.style;
+      if (st.setProperty) {
+        st.setProperty('display', 'none', 'important');
+        st.setProperty('visibility', 'hidden', 'important');
+        st.setProperty('pointer-events', 'none', 'important');
+        st.setProperty('width', '0', 'important');
+        st.setProperty('height', '0', 'important');
+      } else {
+        st.display = 'none';
+        st.visibility = 'hidden';
+        st.pointerEvents = 'none';
+      }
+      if (node.setAttribute) node.setAttribute('data-nf-shielded', '1');
+      if (String(node.tagName || '').toUpperCase() === 'IFRAME' && node.parentNode && node.parentNode.removeChild) {
+        try { node.parentNode.removeChild(node); } catch (e) {}
+      }
+    } catch (e2) {}
+  }
+
+  function looksLikeNetlifyHud(node) {
+    if (!node || node.nodeType !== 1) return false;
+    var tag = String(node.tagName || '').toUpperCase();
+    var id = String(node.id || '');
+    var cls = node.getAttribute ? (node.getAttribute('class') || '') : '';
+    var src = node.getAttribute ? (node.getAttribute('src') || '') : '';
+    var href = node.getAttribute ? (node.getAttribute('href') || '') : '';
+    var title = node.getAttribute ? (node.getAttribute('title') || '') : '';
+    if (node.hasAttribute && node.hasAttribute('data-nf-variant')) return true;
+    if (tag === 'IFRAME' && (/^nl-/.test(id) || /netlify/i.test(src + ' ' + title))) return true;
+    if (/netlify|^nl-/i.test(id + ' ' + cls + ' ' + src + ' ' + href + ' ' + title)) return true;
+    if (tag === 'SCRIPT' && /\/\.netlify\//.test(src)) return true;
+    if (tag === 'A' && /netlify\.com/i.test(href)) return true;
+    return false;
+  }
+
+  function shieldNetlifyHud() {
+    if (!document || !document.querySelectorAll) return;
+    try {
+      var hits = document.querySelectorAll(NL_HUD_SELECTOR);
+      for (var i = 0; i < hits.length; i++) neutralizeNetlifyNode(hits[i]);
+    } catch (e) {}
+    if (window.MutationObserver && document.body && !window.__auctionNlObserver) {
+      try {
+        var obs = new window.MutationObserver(function (mutations) {
+          for (var m = 0; m < mutations.length; m++) {
+            var added = mutations[m].addedNodes || [];
+            for (var j = 0; j < added.length; j++) {
+              if (looksLikeNetlifyHud(added[j])) neutralizeNetlifyNode(added[j]);
+            }
+          }
+        });
+        obs.observe(document.body, { childList: true, subtree: true });
+        window.__auctionNlObserver = obs;
+      } catch (e2) {}
+    }
+  }
+
+  window.AuctionApp = window.AuctionApp || {};
+  window.AuctionApp.shieldNetlifyHud = shieldNetlifyHud;
+  window.AuctionApp.looksLikeNetlifyHud = looksLikeNetlifyHud;
+  window.AuctionApp.neutralizeNetlifyNode = neutralizeNetlifyNode;
+
   /* ------------------------------------------------------------ 부트 */
   /* 페이지별로 필요한 데이터가 다르다.
      · 요약 인덱스만 있으면 되는 곳: home(첫 화면)·courts·regions·calendar(달력)
@@ -1046,6 +1124,7 @@
   var NEEDS_DATA = { home: 1, search: 1, item: 1, calendar: 1, courts: 1, regions: 1, calculators: 1 };
 
   function finish() {
+    shieldNetlifyHud();
     refreshAds();
     var y = $("year");
     if (y) y.textContent = String(new Date().getFullYear());
@@ -1059,6 +1138,7 @@
   }
 
   function start(page) {
+    shieldNetlifyHud();
     dataNotice();
     try {
       if (page === "home") initHome();
@@ -1078,6 +1158,7 @@
   }
 
   (function boot() {
+    shieldNetlifyHud();
     var page = document.body.getAttribute("data-page") || "";
     if (!NEEDS_DATA[page]) { start(page); return; }
     fetchJson(INDEX_URL, { cache: "no-store" }).then(function (ix) {

@@ -861,6 +861,105 @@ def check_responsive():
         ok("반응형 구조(뷰포트·표 스크롤·브레이크포인트 980/720/420)")
 
 
+def _media_block(css, query):
+    """같은 query의 @media 블록이 여러 개면 모두 이어 붙여 돌려준다."""
+    out = []
+    for m in re.finditer(r'@media\s*\(\s*' + re.escape(query) + r'\s*\)\s*\{', css):
+        start = m.end() - 1
+        depth = 0
+        for i in range(start, len(css)):
+            if css[i] == "{":
+                depth += 1
+            elif css[i] == "}":
+                depth -= 1
+                if depth == 0:
+                    out.append(css[start + 1:i])
+                    break
+    return "\n".join(out)
+
+
+def check_mobile_calendar_and_netlify_badge():
+    """모바일 375/390px 캘린더 1열·가로 잘림 방지와 Netlify 배지 차단 정적 검증."""
+    idx = read("index.html")
+    css = re.sub(r'/\*.*?\*/', '', read("assets/style.css"), flags=re.S)
+    app_js = read("assets/app.js")
+    sw_js = read("sw.js")
+
+    # 1) 홈 캘린더 2단 마크업 + 모바일(<=980px, 375/390 포함)에서 세로 1열 전환
+    if 'class="calc-grid split-cal"' in idx and not re.search(r'style="[^"]*grid-template-columns', idx):
+        ok("홈 캘린더 2단 마크업(.split-cal, 인라인 그리드 없음)")
+    else:
+        bad("홈 캘린더 2단 마크업", ".split-cal 클래스가 없거나 인라인 grid-template-columns가 남아 있음")
+
+    base = re.search(r'\.split-cal\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1\.55fr\)\s+minmax\(0,\s*1fr\)', css)
+    m980 = _media_block(css, "max-width: 980px")
+    m720 = _media_block(css, "max-width: 720px")
+    collapses = bool(re.search(r'\.split-cal[^{]*\{[^}]*grid-template-columns:\s*(?:minmax\(0,\s*1fr\)|1fr)', m980))
+    if base and collapses:
+        ok("캘린더 반응형 그리드(데스크톱 2열 · 980/720/420 이하 1열)")
+    else:
+        bad("캘린더 반응형 그리드", "데스크톱 2열 규칙 또는 980px 이하 1열 전환 규칙 누락")
+
+    one_col_guard = (
+        re.search(r'\.split-cal\s*>\s*\*\s*\{[^}]*min-width:\s*0', css) is not None
+        and re.search(r'\.split-cal\s*>\s*\*\s*\{[^}]*width:\s*100%', m980) is not None
+    )
+    wrap_guard = "overflow-wrap: anywhere" in m980 and ".split-cal .crow__info" in m980 and ".split-cal .crow__price" in m980
+    if one_col_guard and wrap_guard:
+        ok("모바일 캘린더·리스트 폭 100%·min-width:0·텍스트/가격 줄바꿈")
+    else:
+        bad("모바일 캘린더·리스트 넘침 가드", "min-width:0/width:100%/overflow-wrap 규칙 누락")
+
+    # 2) 가로 흔들림 차단 (overflow-x: hidden 폴백 + clip)
+    if ("html { overflow-x: hidden; overflow-x: clip; }" in css
+            and "body { overflow-x: hidden; overflow-x: clip; }" in css):
+        ok("가로 넘침 차단(overflow-x: hidden + clip)")
+    else:
+        bad("가로 넘침 차단", "html/body overflow-x: hidden·clip 규칙 누락")
+
+    # 3) Netlify 배지 CSS 차단 + 하단 safe-area 여백
+    css_badge = all(s in css for s in (
+        "#nl-badge-frame", "#nl-hud-frame", 'iframe[id^="nl-"]', 'iframe[src*="netlify"]',
+        "[data-netlify-site-id]", "display: none !important", "bottom: -9999px !important"))
+    safe_body = bool(re.search(r'body\s*\{[^}]*padding-bottom:\s*calc\(76px \+ env\(safe-area-inset-bottom', css)) and bool(
+        re.search(r'padding-bottom:\s*calc\(92px \+ env\(safe-area-inset-bottom', m720))
+    safe_bar = bool(re.search(r'\.stay-bar\s*\{[^}]*padding-bottom:\s*env\(safe-area-inset-bottom', css))
+    if css_badge and safe_body and safe_bar:
+        ok("Netlify 배지 CSS 차단 · 하단 바/본문 safe-area 여백")
+    else:
+        bad("Netlify 배지 CSS·safe-area", f"badge={css_badge} body={safe_body} bar={safe_bar}")
+
+    # 4) JS MutationObserver 차단(동적으로 삽입되는 배지 iframe까지 처리)
+    js_badge = all(s in app_js for s in (
+        'NL_HUD_SELECTOR', '#nl-badge-frame', 'iframe[src*="netlify"]',
+        "function shieldNetlifyHud", "new window.MutationObserver", "obs.observe(document.body",
+        "window.AuctionApp.shieldNetlifyHud = shieldNetlifyHud"))
+    calls = app_js.count("shieldNetlifyHud();") >= 3
+    if js_badge and calls:
+        ok("Netlify 배지 JS 차단(MutationObserver · 초기/부트 호출)")
+    else:
+        bad("Netlify 배지 JS 차단", f"badge_js={js_badge} calls={calls}")
+
+    # 5) 낡은 서비스 워커 캐시로 옛 2열 레이아웃이 남지 않도록 버전 갱신 + network-first
+    version = "20261219a"
+    stale = []
+    for page in PAGES:
+        for m in re.finditer(r'\?v=([0-9a-zA-Z]+)', read(page)):
+            if m.group(1) != version:
+                stale.append(f"{page}:{m.group(1)}")
+    sw_ok = ('CACHE = "auction-v%s"' % version) in sw_js and "ev.respondWith(networkFirst(req));" in sw_js
+    if sw_ok and not stale:
+        ok(f"캐시 버전 {version} 통일 · 서비스 워커 network-first")
+    else:
+        bad("캐시 버전·서비스 워커", f"sw={sw_ok} stale={','.join(sorted(set(stale))[:5])}")
+
+    # 6) CSS 문법(중괄호 짝) — 미디어쿼리 규칙이 잘리지 않았는지 확인
+    if css.count("{") == css.count("}"):
+        ok("CSS 중괄호 짝 균형(미디어쿼리 온전)")
+    else:
+        bad("CSS 중괄호 짝", f"{{={css.count('{')} }}={css.count('}')}")
+
+
 def check_html():
     for page in PAGES:
         try:
@@ -1375,6 +1474,8 @@ def main():
         check_gate()
         print("▶ 반응형 구조 점검")
         check_responsive()
+        print("▶ 모바일 캘린더·Netlify 배지 점검")
+        check_mobile_calendar_and_netlify_badge()
         print("▶ 상세 조건 검색·예시 문구 점검")
         check_search_filters()
         print("▶ 페이지 초기화 시뮬레이션")
