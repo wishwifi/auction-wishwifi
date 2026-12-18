@@ -1,6 +1,6 @@
 /* =========================================================================
    assets/app.js — 페이지별 화면 조립
-   body[data-page] = home | search | item | calendar | courts | regions | calculators | glossary
+   body[data-page] = home | search | item | calendar | courts | regions | calculators | glossary | apt
    ========================================================================= */
 (function () {
   "use strict";
@@ -189,7 +189,7 @@
   /* ------------------------------------------------------------ 홈 */
   function renderEmptyHome() {
     var msg = '<p class="empty">아직 수집된 물건이 없습니다. 온비드·법원경매 수집기가 실행되면 자동으로 채워집니다.</p>';
-    ["home-stats", "home-upcoming", "home-popular", "home-new", "home-regions", "home-courts", "home-day-list"].forEach(function (id) { setHtml(id, msg); });
+    ["home-stats", "home-upcoming", "home-popular", "home-new", "home-regions", "home-courts", "home-day-list", "home-apt"].forEach(function (id) { setHtml(id, msg); });
     setHtml("home-cal-month", "기일 없음");
     setHtml("home-calendar", "");
     setHtml("home-day-title", "매각기일 없음");
@@ -208,7 +208,7 @@
     setHtml("home-stats", C.renderStats(s, today));
     setHtml("home-regions", C.renderBars(s.bySido, { href: "search.html" }));
     setHtml("home-courts", C.renderCourtTable(s.byCourt.slice(0, 8)));
-    ["home-upcoming", "home-popular", "home-new", "home-day-list"].forEach(function (id) { setHtml(id, loading); });
+    ["home-upcoming", "home-popular", "home-new", "home-day-list", "home-apt"].forEach(function (id) { setHtml(id, loading); });
     setHtml("home-day-title", "불러오는 중…");
 
     var now = C.parseIso(today);
@@ -293,6 +293,12 @@
         : '<p class="empty">예정된 매각기일이 없습니다.</p>');
       setHtml("home-popular", C.renderItemCards(C.sortItems(state.items, "views").slice(0, 3), { today: today }));
       setHtml("home-new", C.renderItemCards(C.sortItems(state.items.filter(function (it) { return it.failedCount === 0; }), "date").slice(0, 3), { today: today }));
+      var aptRec = C.aptRecommend(state.items, {});
+      setHtml("home-apt", C.renderAptCards(aptRec.list.slice(0, 3), {
+        today: today,
+        emptyMessage: "아파트 추천 대상 물건이 없습니다."
+      }));
+      bindAptCalc($("home-apt"), aptById(state.items));
       paintMonth();
     });
   }
@@ -767,6 +773,78 @@
     whenItems(function () { dataNotice(); paint(); });
   }
 
+  /* ------------------------------------------------------------ 🏢 아파트 추천 */
+  var aptState = { byId: {}, result: null };
+
+  function aptById(items) {
+    var m = {};
+    (items || []).forEach(function (it) { m[it.id] = it; });
+    return m;
+  }
+
+  /** 인라인 "네이버 시세 입력 → 시세차익" 계산기 위임 이벤트 (홈 카드·아파트 추천 페이지 공용) */
+  function bindAptCalc(container, byId, onMore) {
+    if (!container) return;
+    function update(id) {
+      var it = byId[id];
+      var input = document.getElementById("apt-market-" + id);
+      var res = document.getElementById("apt-res-" + id);
+      if (!it || !input || !res) return;
+      var mp = Math.round(C.toNum(input.value) * 10000);
+      res.innerHTML = C.renderAptCalcResult(it, mp);
+    }
+    container.addEventListener("input", function (ev) {
+      var t = ev.target;
+      if (t && t.id && t.id.indexOf("apt-market-") === 0) {
+        update(t.getAttribute("data-apt-id") || t.id.slice("apt-market-".length));
+      }
+    });
+    container.addEventListener("click", function (ev) {
+      var t = ev.target;
+      while (t && t !== container && !(t.hasAttribute && (t.hasAttribute("data-apt-calc") || t.hasAttribute("data-apt-more")))) t = t.parentNode;
+      if (!t || t === container || !t.hasAttribute) return;
+      if (t.hasAttribute("data-apt-more")) { if (onMore) onMore(); return; }
+      if (t.hasAttribute("data-apt-calc")) update(t.getAttribute("data-apt-calc"));
+    });
+  }
+
+  function initApartments() {
+    var listEl = $("apt-list"), sortEl = $("apt-sort"), capEl = $("apt-capital");
+    var f = { sort: qs("sort") || "score", capitalOnly: qs("cap") === "1" };
+    var STEP = 30, shown = STEP;
+    if (f.sort !== "discount" && f.sort !== "minPrice") f.sort = "score";
+    if (sortEl) sortEl.value = f.sort;
+    if (capEl) capEl.checked = f.capitalOnly;
+
+    var byId = aptById(state.items);
+    aptState.byId = byId;
+
+    function paint() {
+      var rec = C.aptRecommend(state.items, { sort: f.sort, capitalOnly: f.capitalOnly });
+      aptState.result = rec;
+      setHtml("apt-stats", C.renderAptStats(rec.stats));
+      setHtml("apt-count", "추천 <b>" + C.fmtNum(rec.list.length) + "</b>건 · 주의 키워드 제외 <b>" + C.fmtNum(rec.stats.excludedRisk) + "</b>건");
+      var slice = rec.list.slice(0, shown);
+      setHtml("apt-list", C.renderAptCards(slice, {
+        today: state.today,
+        emptyMessage: "조건에 맞는 아파트 추천 물건이 없습니다. ‘수도권만’을 해제하거나 정렬을 바꿔 보세요."
+      }) + (rec.list.length > shown
+        ? '<div class="more"><button type="button" class="btn btn-ghost" data-apt-more="1">더 보기 — 남은 ' + C.fmtNum(rec.list.length - shown) + "건</button></div>"
+        : ""));
+      refreshAds();
+    }
+
+    function refreshUrl() {
+      updateUrl({ sort: f.sort === "score" ? "" : f.sort, cap: f.capitalOnly ? "1" : "" });
+    }
+
+    if (sortEl) sortEl.addEventListener("change", function () { f.sort = sortEl.value || "score"; shown = STEP; refreshUrl(); paint(); });
+    if (capEl) capEl.addEventListener("change", function () { f.capitalOnly = !!capEl.checked; shown = STEP; refreshUrl(); paint(); });
+    bindAptCalc(listEl, byId, function () { shown += STEP; paint(); });
+
+    paint();
+  }
+
   /* ------------------------------------------------------------ 법원·지역 */
   function initCourts() {
     var s = C.statsFromIndex(state.index, state.today);
@@ -1121,7 +1199,7 @@
      · 물건 목록까지 받는 곳: search·home(목록)·calendar(그날 물건)·courts(법원별 물건)·calculators
      · 물건 1건만 받는 곳: item
      · 아예 필요 없는 곳: guide·glossary·privacy */
-  var NEEDS_DATA = { home: 1, search: 1, item: 1, calendar: 1, courts: 1, regions: 1, calculators: 1 };
+  var NEEDS_DATA = { home: 1, search: 1, item: 1, calendar: 1, courts: 1, regions: 1, calculators: 1, apt: 1 };
 
   function finish() {
     shieldNetlifyHud();
@@ -1145,6 +1223,9 @@
       else if (page === "search") {
         setHtml("result-list", '<p class="empty">물건 목록을 불러오는 중…</p>');
         whenItems(initSearch);
+      } else if (page === "apt") {
+        setHtml("apt-list", '<p class="empty">물건 목록을 불러오는 중…</p>');
+        whenItems(initApartments);
       } else if (page === "item") loadItem(qs("id"), initItem);
       else if (page === "calendar") initCalendar();
       else if (page === "courts") initCourts();

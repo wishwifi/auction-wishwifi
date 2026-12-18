@@ -4,11 +4,12 @@
    · 네트워크가 없을 때만 캐시로 대신합니다(?v= 가 달라도 ignoreSearch 로 찾음).
    · 물건 데이터는 4.8MB 라서 미리 받지 않습니다. 화면이 뜬 뒤 필요한 청크만
      받아 두고, 같은 버전(?v=)이면 캐시에서 바로 씁니다. */
-var CACHE = "auction-v20261219a";
+var CACHE = "auction-v20261219b";
 var ASSETS = [
   "./",
   "index.html",
   "search.html",
+  "apt.html",
   "item.html",
   "calendar.html",
   "courts.html",

@@ -8,6 +8,7 @@
 
 - [홈](https://auction.wishwifi.com/): 오늘의 경매 현황, 매각기일 미니 캘린더, 임박 물건, 신건, 법원·지역 요약
 - [물건 검색](https://auction.wishwifi.com/search.html): 조건별 법원경매·공매 물건 검색
+- [🏢 아파트 저위험·고수익 추천](https://auction.wishwifi.com/apt.html): 온비드 공매 아파트를 할인율·주의 키워드·유찰 메리트 점수로 추리고 네이버 시세 입력으로 시세차익·수익률·안전마진을 계산
 - [매각기일 캘린더](https://auction.wishwifi.com/calendar.html): 날짜별 매각기일 물건과 최저가 하락 규칙
 - [법원별 현황](https://auction.wishwifi.com/courts.html): 법원별 진행 건수·평균 최저가율·유찰 비중
 - [지역별 현황](https://auction.wishwifi.com/regions.html): 시·도 및 시·군·구별 진행 건수와 최저가율 비교

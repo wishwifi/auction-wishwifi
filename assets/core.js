@@ -1057,6 +1057,315 @@
     return "미확인(권리정보 없음)";
   }
 
+  /* ================================================================
+     🏢 아파트 저위험·고수익 추천
+     ----------------------------------------------------------------
+     온비드 목록 API에는 등기부 권리정보가 없다. 그래서 위험 판정은
+     '권리 확인'이 아니라 주소·권리요약·태그 텍스트에 주의 키워드가
+     보이는지 여부로만 1차로 거른다. 추천 카드는 항상 '권리 미확인'이며
+     온비드 원문·등기부 권리 직접 확인을 안내한다.
+
+     추천 점수(100점) = ① 할인 점수 60 + ② 저위험 점수 20 + ③ 유찰 메리트 20
+       · 할인율(%) = 100 − 최저가율. 할인율 90% = 만점, 100% 초과(감정가 상회) = 0점
+       · 주의 키워드 없음 = 20점, 하나라도 있으면 0점(기본 추천 목록에서 제외)
+       · 유찰 횟수 × 2점 (10회 이상 만점)
+     ================================================================ */
+  var APT_RISK_KEYWORDS = ["지분", "공유지분", "법정지상권", "유치권", "선순위", "대항력", "임차인"];
+  var APT_ASSUME_TRANSFER_RATE = 4.6;  /* 취득세 등 — 계산기와 동일 가정 */
+  var APT_ASSUME_LEGAL_RATE = 0.35;    /* 법무·기타 — 계산기와 동일 가정 */
+
+  function isApartment(it) {
+    if (!it) return false;
+    var u = String(it.usage || "");
+    return u === "아파트" || u === "공동주택" || u.indexOf("아파트") >= 0;
+  }
+
+  function isCapitalArea(it) {
+    var sido = String((it && it.region && it.region.sido) || "");
+    return sido === "서울" || sido === "경기" || sido === "인천";
+  }
+
+  /** 위험 키워드 검사에 쓰는 텍스트(주소·권리 요약·권리 목록·태그) */
+  function aptText(it) {
+    if (!it) return "";
+    var parts = [it.address || ""];
+    var r = it.rights || {};
+    if (r.baseRight) parts.push(r.baseRight);
+    if (r.summary) parts.push(r.summary);
+    ["accepted", "tenants", "registry"].forEach(function (k) {
+      (r[k] || []).forEach(function (x) { parts.push(typeof x === "string" ? x : JSON.stringify(x)); });
+    });
+    (r.points || []).forEach(function (p) { parts.push(String(p)); });
+    (it.tags || []).forEach(function (t) { parts.push(String(t)); });
+    return parts.join(" ");
+  }
+
+  /** 텍스트에서 걸리는 주의 키워드 목록 (없으면 빈 배열) */
+  function aptRiskFlags(it) {
+    var text = aptText(it);
+    var out = [];
+    APT_RISK_KEYWORDS.forEach(function (k) { if (text.indexOf(k) >= 0) out.push(k); });
+    return out;
+  }
+
+  /** 감정가 대비 할인율(%) = 100 − 최저가율. 최저가율이 100을 넘으면 음수. */
+  function aptDiscount(it) {
+    var rate = toNum(it && it.minRate);
+    return Math.round((100 - rate) * 10) / 10;
+  }
+
+  /** 추천 점수 구성(투명 공개): 할인 60 + 저위험 20 + 유찰 메리트 20 = 100 */
+  function aptScoreParts(it) {
+    var discount = aptDiscount(it);
+    var discountPts = Math.round(Math.max(0, Math.min(60, discount * 60 / 90)) * 10) / 10;
+    var flags = aptRiskFlags(it);
+    var riskPts = flags.length ? 0 : 20;
+    var failedCount = toNum(it && it.failedCount);
+    var failedPts = Math.max(0, Math.min(10, failedCount)) * 2;
+    var total = Math.round((discountPts + riskPts + failedPts) * 10) / 10;
+    return {
+      discount: discount,
+      discountPts: discountPts,
+      riskPts: riskPts,
+      failedPts: failedPts,
+      failedCount: failedCount,
+      flags: flags,
+      total: total
+    };
+  }
+
+  function aptScore(it) { return aptScoreParts(it).total; }
+
+  /**
+   * 추천 목록 계산
+   *   opts.capitalOnly  수도권(서울·경기·인천)만
+   *   opts.sort         'score'(기본) | 'discount'(할인율 높은 순) | 'minPrice'(최저가 낮은 순)
+   *   opts.includeRisk  주의 키워드 물건도 포함할지(기본 제외)
+   */
+  function aptRecommend(items, opts) {
+    opts = opts || {};
+    var all = (items || []).filter(isApartment);
+    var excluded = [];
+    var eligible = [];
+    all.forEach(function (it) {
+      if (aptRiskFlags(it).length && !opts.includeRisk) excluded.push(it);
+      else eligible.push(it);
+    });
+    var stats = {
+      total: all.length,
+      excludedRisk: excluded.length,
+      eligible: eligible.length,
+      capital: eligible.filter(isCapitalArea).length,
+      avgDiscount: 0,
+      shown: 0
+    };
+    if (eligible.length) {
+      var sum = 0;
+      eligible.forEach(function (it) { sum += Math.max(0, aptDiscount(it)); });
+      stats.avgDiscount = Math.round(sum / eligible.length * 10) / 10;
+    }
+    var list = opts.capitalOnly ? eligible.filter(isCapitalArea) : eligible.slice();
+    var sort = opts.sort || "score";
+    list.sort(function (a, b) {
+      if (sort === "discount") {
+        var d = aptDiscount(b) - aptDiscount(a);
+        return d !== 0 ? d : aptScore(b) - aptScore(a);
+      }
+      if (sort === "minPrice") {
+        var p = toNum(a.minPrice) - toNum(b.minPrice);
+        return p !== 0 ? p : aptScore(b) - aptScore(a);
+      }
+      var s = aptScore(b) - aptScore(a);
+      if (s !== 0) return s;
+      var d2 = aptDiscount(b) - aptDiscount(a);
+      if (d2 !== 0) return d2;
+      return toNum(a.minPrice) - toNum(b.minPrice);
+    });
+    stats.shown = list.length;
+    return { list: list, excluded: excluded, stats: stats };
+  }
+
+  /** 주소에서 아파트 단지명 추출(없으면 빈 문자열) */
+  function aptComplexName(it) {
+    var addr = String((it && it.address) || "");
+    var m = addr.match(/([^\s]+아파트[0-9]*)/);
+    if (m) {
+      var name = m[1];
+      var at = addr.indexOf(name) + name.length;
+      if (addr.slice(at, at + 2) === "단지") name += "단지";
+      return name;
+    }
+    var m2 = addr.match(/([^\s]+(?:단지|자이|힐스|파크|타워|하이츠|빌|라피네|파라곤|팰리스|센트럴))\s*(?:제)?\d+동/);
+    return m2 ? m2[1] : "";
+  }
+
+  /** 네이버 부동산 시세 검색어 */
+  function aptPriceQuery(it) {
+    var r = (it && it.region) || {};
+    var parts = [];
+    var sido = String(r.sido || "");
+    var sigungu = String(r.sigungu || "");
+    if (sigungu === "전남광주통합특별시") {
+      /* 통합특별시 표기만 있는 주소는 주소 앞부분에서 시·군·구를 보완 */
+      var addr = String((it && it.address) || "").replace("전남광주통합특별시", "").trim();
+      var am = addr.match(/^([가-힣]+(?:시|군|구))/);
+      parts.push("광주 전남");
+      if (am) parts.push(am[1]);
+    } else {
+      if (sido) parts.push(sido);
+      if (sigungu) parts.push(sigungu);
+    }
+    if (r.dong) parts.push(r.dong);
+    var name = aptComplexName(it);
+    if (name) parts.push(name);
+    parts.push("아파트 시세");
+    return parts.join(" ").replace(/\s+/g, " ").trim();
+  }
+
+  /** 네이버 부동산 검색 바로가기(스크래핑하지 않고 사용자가 직접 시세를 확인) */
+  function naverPriceUrl(it) {
+    return "https://search.naver.com/search.naver?where=realestate&query=" + encodeURIComponent(aptPriceQuery(it));
+  }
+
+  /** 국토교통부 실거래가 공개시스템 */
+  function molitPriceUrl() { return "https://rt.molit.go.kr/"; }
+
+  /**
+   * 네이버 시세 입력값으로 시세차익·수익률·안전마진 계산
+   *   취득가 = 최저입찰가, 취득비용 = 취득세 4.6% + 법무·기타 0.35% (calcBid 와 같은 가정)
+   */
+  function aptMarketCalc(it, marketPrice, opts) {
+    opts = opts || {};
+    var mp = toNum(marketPrice);
+    var bid = toNum(it && it.minPrice);
+    var transferRate = opts.transferRate === undefined ? APT_ASSUME_TRANSFER_RATE : toNum(opts.transferRate);
+    var legalRate = opts.legalRate === undefined ? APT_ASSUME_LEGAL_RATE : toNum(opts.legalRate);
+    var transferTax = Math.round(bid * transferRate / 100);
+    var legalFee = Math.round(bid * legalRate / 100);
+    var cost = transferTax + legalFee;
+    var totalCost = bid + cost;
+    var grossProfit = mp - bid;
+    var profit = mp - totalCost;
+    var ok = mp > 0 && bid > 0;
+    return {
+      ok: ok,
+      marketPrice: mp,
+      bid: bid,
+      transferTax: transferTax,
+      legalFee: legalFee,
+      cost: cost,
+      totalCost: totalCost,
+      grossProfit: grossProfit,
+      profit: profit,
+      profitRate: ok && totalCost > 0 ? Math.round(profit / totalCost * 1000) / 10 : 0,
+      safetyMargin: ok && mp > 0 ? Math.round((mp - totalCost) / mp * 1000) / 10 : 0,
+      discountVsMarket: ok && mp > 0 ? Math.round((mp - bid) / mp * 1000) / 10 : 0
+    };
+  }
+
+  /** 인라인 계산기 결과 HTML */
+  function renderAptCalcResult(it, marketPrice) {
+    var c = aptMarketCalc(it, marketPrice);
+    if (!c.ok) {
+      return '<p class="apt-calc__hint">네이버 부동산에서 시세를 확인한 뒤 <b>만원</b> 단위로 입력하면 <b>예상 시세차익·수익률·안전마진</b>이 바로 계산됩니다.</p>';
+    }
+    var cls = function (v) { return v >= 0 ? "pos" : "neg"; };
+    return '<div class="kv-grid apt-calc__grid">' +
+      '<div><span>예상 시세차익</span><b class="' + cls(c.profit) + '">' + fmtWon(c.profit) + "</b></div>" +
+      '<div><span>수익률</span><b class="' + cls(c.profitRate) + '">' + fmtPct(c.profitRate) + "</b></div>" +
+      '<div><span>안전마진</span><b class="' + cls(c.safetyMargin) + '">' + fmtPct(c.safetyMargin) + "</b></div>" +
+      '<div><span>총투자원가</span><b>' + fmtWon(c.totalCost) + "</b></div>" +
+      "</div>" +
+      '<p class="apt-calc__detail">시세 ' + fmtWon(c.marketPrice) + " − 최저입찰가 " + fmtWon(c.bid) +
+        " − 취득비용 " + fmtWon(c.cost) + " (" + (Math.round((APT_ASSUME_TRANSFER_RATE + APT_ASSUME_LEGAL_RATE) * 100) / 100) + "% 가정) · 시세 대비 최저가 할인 " + fmtPct(c.discountVsMarket) + "</p>";
+  }
+
+  /** 아파트 추천 카드 1장 */
+  function renderAptCard(it, opts) {
+    opts = opts || {};
+    var today = opts.today || todayIso();
+    var p = aptScoreParts(it);
+    var id = String(it.id || "");
+    var flags = p.flags;
+    var href = "item.html?id=" + encodeURIComponent(id);
+    var d = daysBetween(today, it.auctionDate);
+    var area = (it.area && (it.area.building || it.area.land)) || "-";
+    var land = it.area && it.area.building && it.area.land ? '<span class="dim"> 대지 ' + it.area.land + "㎡</span>" : "";
+    var local = (it.region.sido ? it.region.sido + " " : "") + it.region.sigungu + (it.region.dong ? " · " + it.region.dong : "");
+    var riskText = flags.length ? "주의 키워드 " + flags.join(", ") : "주의 키워드 없음(텍스트 기준)";
+    var grade = p.total >= 80 ? "최상위" : p.total >= 70 ? "높음" : p.total >= 60 ? "보통" : "낮음";
+    var extraBadge = p.discount < 0 ? '<span class="badge badge--hot">최저가율 100% 초과</span>' : "";
+    var riskBadge = flags.length ? '<span class="badge badge--hot">주의: ' + escapeHtml(flags.join(", ")) + "</span>" : "";
+    var deadline = d !== null && d >= 0 && d <= 7 ? " D-" + d : "";
+    return '' +
+      '<article class="apt-card" data-apt-id="' + escapeHtml(id) + '">' +
+        '<div class="apt-card__head">' +
+          '<div class="apt-card__title-wrap">' +
+            '<span class="item-card__local">' + escapeHtml(local) + "</span>" +
+            '<h3 class="apt-card__title">' + escapeHtml(it.usage || "아파트") + " " + escapeHtml(area) + "㎡" + land + "</h3>" +
+          "</div>" +
+          '<div class="apt-score" aria-label="추천 점수"><b>' + p.total.toFixed(1) + '</b><span>추천점수 · ' + grade + "</span></div>" +
+        "</div>" +
+        '<p class="item-card__addr">' + escapeHtml(it.address) + "</p>" +
+        '<div class="badges apt-card__badges">' + badgeFor(it, today) +
+          '<span class="badge badge--unknown">권리 미확인</span>' + extraBadge + riskBadge + "</div>" +
+        '<div class="item-card__prices apt-prices">' +
+          '<div><span class="lbl">감정가</span><b>' + fmtWon(it.appraisal) + "</b></div>" +
+          '<div><span class="lbl">최저입찰가</span><b class="price">' + fmtWon(it.minPrice) + "</b></div>" +
+          '<div><span class="lbl">최저가율</span><b>' + fmtPct(it.minRate) + "</b></div>" +
+          '<div><span class="lbl">할인율</span><b class="' + (p.discount >= 0 ? "pos" : "neg") + '">' + fmtPct(p.discount) + "</b></div>" +
+        "</div>" +
+        '<div class="rate"><span class="rate__track"><span class="rate__fill" style="width:' + Math.max(2, Math.min(100, toNum(it.minRate))) + '%"></span></span>' +
+          '<span class="rate__text">최저가율 ' + fmtPct(it.minRate) + "</span></div>" +
+        '<ul class="apt-breakdown">' +
+          '<li><span>① 할인 점수 <em>할인율 90% = 만점</em></span><b>' + p.discountPts.toFixed(1) + " / 60</b></li>" +
+          '<li><span>② 저위험 점수 <em>' + escapeHtml(riskText) + "</em></span><b>" + p.riskPts + " / 20</b></li>" +
+          '<li><span>③ 유찰 메리트 <em>유찰 ' + p.failedCount + "회 × 2점</em></span><b>" + p.failedPts + " / 20</b></li>" +
+          '<li class="total"><span>추천 점수 합계</span><b>' + p.total.toFixed(1) + " / 100</b></li>" +
+        "</ul>" +
+        '<dl class="item-card__meta">' +
+          "<div><dt>매각기일</dt><dd>" + fmtDate(it.auctionDate) + deadline + "</dd></div>" +
+          "<div><dt>사건번호</dt><dd>" + escapeHtml(it.caseNo) + "</dd></div>" +
+          "<div><dt>입찰보증금</dt><dd>" + fmtWon(it.deposit) + "</dd></div>" +
+          "<div><dt>채권자</dt><dd>" + escapeHtml(it.creditor) + "</dd></div>" +
+        "</dl>" +
+        '<div class="apt-links">' +
+          '<a class="btn btn-ghost btn-sm" href="' + escapeHtml(naverPriceUrl(it)) + '" target="_blank" rel="noopener">네이버 부동산 시세 검색 ↗</a>' +
+          '<a class="btn btn-ghost btn-sm" href="' + molitPriceUrl() + '" target="_blank" rel="noopener">국토부 실거래가 ↗</a>' +
+          '<a class="btn btn-ghost btn-sm" href="' + href + '">물건 상세 →</a>' +
+        "</div>" +
+        '<div class="apt-calc">' +
+          '<label class="apt-calc__label" for="apt-market-' + escapeHtml(id) + '">네이버 시세 입력 <span class="dim">(만원)</span></label>' +
+          '<div class="apt-calc__row">' +
+            '<input id="apt-market-' + escapeHtml(id) + '" data-apt-id="' + escapeHtml(id) + '" type="number" inputmode="numeric" min="0" step="100" placeholder="예: 40000">' +
+            '<span class="apt-calc__unit">만원</span>' +
+            '<button type="button" class="btn btn-primary btn-sm" data-apt-calc="' + escapeHtml(id) + '">계산</button>' +
+          "</div>" +
+          '<div class="apt-calc__result" id="apt-res-' + escapeHtml(id) + '" aria-live="polite">' + renderAptCalcResult(it, 0) + "</div>" +
+          '<p class="apt-calc__note">최저입찰가 기준 · 취득세 ' + APT_ASSUME_TRANSFER_RATE + "% + 법무·기타 " + APT_ASSUME_LEGAL_RATE + "% 가정 · 참고용</p>" +
+        "</div>" +
+        '<p class="apt-warn">⚠ <b>온비드 원문·등기부 권리 직접 확인 필수</b> — 이 물건은 <b>권리 미확인</b>입니다. 입찰 전 재산명세서·등기부등본(말소사항 포함)을 직접 확인하세요.</p>' +
+      "</article>";
+  }
+
+  function renderAptCards(list, opts) {
+    opts = opts || {};
+    if (!list || !list.length) {
+      return '<p class="empty">' + escapeHtml(opts.emptyMessage || "조건에 맞는 아파트 추천 물건이 없습니다. 필터를 바꿔 보세요.") + "</p>";
+    }
+    return '<div class="apt-grid">' + list.map(function (it) { return renderAptCard(it, opts); }).join("") + "</div>";
+  }
+
+  function renderAptStats(s) {
+    s = s || {};
+    return '<div class="stats">' +
+      '<div class="stat"><b>' + fmtNum(s.total || 0) + "</b><span>수집 아파트</span></div>" +
+      '<div class="stat"><b>' + fmtNum(s.excludedRisk || 0) + "</b><span>주의 키워드 제외</span></div>" +
+      '<div class="stat"><b>' + fmtNum(s.eligible || 0) + "</b><span>추천 대상(권리 미확인)</span></div>" +
+      '<div class="stat"><b>' + fmtNum(s.capital || 0) + "</b><span>수도권 추천 대상</span></div>" +
+      "</div>";
+  }
+
   return {
     WEEKDAYS: WEEKDAYS,
     comma: comma,
@@ -1118,6 +1427,23 @@
     renderGateLock: renderGateLock,
     renderStayBar: renderStayBar,
     renderDetail: renderDetail,
-    evictionLevel: evictionLevel
+    evictionLevel: evictionLevel,
+    APT_RISK_KEYWORDS: APT_RISK_KEYWORDS,
+    isApartment: isApartment,
+    isCapitalArea: isCapitalArea,
+    aptRiskFlags: aptRiskFlags,
+    aptDiscount: aptDiscount,
+    aptScoreParts: aptScoreParts,
+    aptScore: aptScore,
+    aptRecommend: aptRecommend,
+    aptComplexName: aptComplexName,
+    aptPriceQuery: aptPriceQuery,
+    naverPriceUrl: naverPriceUrl,
+    molitPriceUrl: molitPriceUrl,
+    aptMarketCalc: aptMarketCalc,
+    renderAptCalcResult: renderAptCalcResult,
+    renderAptCard: renderAptCard,
+    renderAptCards: renderAptCards,
+    renderAptStats: renderAptStats
   };
 });

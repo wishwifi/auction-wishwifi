@@ -138,7 +138,7 @@ class Checker(HTMLParser):
             self.title += data
 
 
-PAGES = ["index.html", "search.html", "item.html", "calendar.html", "courts.html",
+PAGES = ["index.html", "search.html", "apt.html", "item.html", "calendar.html", "courts.html",
          "regions.html", "guide.html", "glossary.html", "calculators.html",
          "privacy.html", "404.html"]
 
@@ -677,6 +677,7 @@ globalThis.fetch = function (url) {
     scenarios = [
         ("index.html", "home", "?"),
         ("search.html", "search", "?sido=%EC%84%9C%EC%9A%B8"),
+        ("apt.html", "apt", "?"),
         ("item.html", "item", "?id=" + urllib.parse.quote(str(json.loads(data_json)["items"][0]["id"]))),
         ("calendar.html", "calendar", "?date=2026-12-18"),
         ("courts.html", "courts", "?"),
@@ -722,8 +723,9 @@ globalThis.fetch = function (url) {
             miss = json.loads(missing)
             errs = json.loads(errors)
             expect = {
-                "index.html": ["home-stats", "home-upcoming", "home-popular", "home-new", "home-regions", "home-courts", "home-calendar"],
+                "index.html": ["home-stats", "home-upcoming", "home-popular", "home-new", "home-regions", "home-courts", "home-calendar", "home-apt"],
                 "search.html": ["result-list", "result-count"],
+                "apt.html": ["apt-list", "apt-stats", "apt-count"],
                 "item.html": ["item-head", "item-facts", "item-summary", "item-gated"],
                 "calendar.html": ["cal-grid", "cal-day-list", "cal-month"],
                 "courts.html": ["court-table", "court-cards", "court-bars"],
@@ -737,8 +739,11 @@ globalThis.fetch = function (url) {
                 "JSON.stringify(Object.keys(__els).map(function(k){return __els[k].innerHTML;}).join('\\n'))"))
             still_loading = "불러오는 중" in rendered
             content = {
-                "index.html": [("home-stats", C_fmt_num_total), ("home-popular", "item-card"), ("home-day-title", "건"), ("home-courts", "온비드")],
+                "index.html": [("home-stats", C_fmt_num_total), ("home-popular", "item-card"), ("home-day-title", "건"), ("home-courts", "온비드"), ("home-apt", "apt-card")],
                 "search.html": [("result-count", "건"), ("result-list", "item-card")],
+                "apt.html": [("apt-stats", "151"), ("apt-list", "apt-card"), ("apt-list", "네이버 부동산 시세 검색"),
+                             ("apt-list", "온비드 원문·등기부 권리 직접 확인 필수"), ("apt-list", "권리 미확인"),
+                             ("apt-list", "더 보기"), ("apt-count", "추천"), ("apt-stats", "주의 키워드 제외")],
                 "item.html": [("item-head", first_item["region"]["sigungu"]), ("item-facts", "감정가")],
                 "calendar.html": [("cal-total", "건"), ("cal-grid", "cal__day"), ("cal-day-count", "건")],
                 "courts.html": [("court-table", "온비드"), ("court-cards", "이 법원 물건 보기")],
@@ -941,7 +946,7 @@ def check_mobile_calendar_and_netlify_badge():
         bad("Netlify 배지 JS 차단", f"badge_js={js_badge} calls={calls}")
 
     # 5) 낡은 서비스 워커 캐시로 옛 2열 레이아웃이 남지 않도록 버전 갱신 + network-first
-    version = "20261219a"
+    version = "20261219b"
     stale = []
     for page in PAGES:
         for m in re.finditer(r'\?v=([0-9a-zA-Z]+)', read(page)):
@@ -1366,7 +1371,7 @@ def check_site_files():
         ok("manifest")
 
     # 애드센스 코드
-    for page in ("index.html", "search.html", "item.html", "calculators.html"):
+    for page in ("index.html", "search.html", "apt.html", "item.html", "calculators.html"):
         body = read(page)
         if "ca-pub-8530756154544319" not in body:
             bad("애드센스 코드 " + page)
@@ -1460,6 +1465,233 @@ def check_search_filters():
         ok("예시 배너 렌더 경로 없음")
 
 
+# ---------------------------------------------------------------- 🏢 아파트 저위험·고수익 추천
+APT_RISK_KEYWORDS = ["지분", "공유지분", "법정지상권", "유치권", "선순위", "대항력", "임차인"]
+
+
+def _apt_text(it):
+    r = it.get("rights") or {}
+    parts = [it.get("address") or ""]
+    for k in ("baseRight", "summary"):
+        if r.get(k):
+            parts.append(str(r[k]))
+    for k in ("accepted", "tenants", "registry"):
+        for x in (r.get(k) or []):
+            parts.append(x if isinstance(x, str) else json.dumps(x, ensure_ascii=False, separators=(",", ":")))
+    for p in (r.get("points") or []):
+        parts.append(str(p))
+    for t in (it.get("tags") or []):
+        parts.append(str(t))
+    return " ".join(parts)
+
+
+def _apt_flags(it):
+    text = _apt_text(it)
+    return [k for k in APT_RISK_KEYWORDS if k in text]
+
+
+def _round1(x):
+    import math
+    return math.floor(x * 10 + 0.5) / 10 if x >= 0 else -math.floor(-x * 10 + 0.5) / 10
+
+
+def _apt_score_py(it):
+    discount = _round1(100 - float(it.get("minRate") or 0))
+    dp = _round1(max(0.0, min(60.0, discount * 60 / 90)))
+    rp = 0 if _apt_flags(it) else 20
+    fp = max(0, min(10, int(it.get("failedCount") or 0))) * 2
+    return {"discount": discount, "discountPts": dp, "riskPts": rp, "failedPts": fp, "total": _round1(dp + rp + fp)}
+
+
+def check_apartment_recommendations():
+    """🏢 아파트 저위험·고수익 추천 — 위험 키워드 제외·점수 산정·필터·시세차익 계산·UI·안내문."""
+    import build_web_data
+    raw = json.loads(read("data/auctions.json"))
+    items = [it for it in raw["items"] if not build_web_data.is_sample(it)]
+    apts = [it for it in items if str(it.get("usage") or "") == "아파트"]
+    flagged = [it for it in apts if _apt_flags(it)]
+    eligible = [it for it in apts if not _apt_flags(it)]
+    capital = [it for it in eligible if (it.get("region") or {}).get("sido") in ("서울", "경기", "인천")]
+    ordered = sorted(eligible, key=lambda i: (-_apt_score_py(i)["total"], -_apt_score_py(i)["discount"], i["minPrice"]))
+    top = ordered[0] if ordered else {"id": "", "minRate": 0, "failedCount": 0}
+    top_score = _apt_score_py(top)["total"] if ordered else 0
+    max_disc = max([_apt_score_py(i)["discount"] for i in eligible] or [0])
+
+    if apts:
+        ok("아파트 추천 데이터: 아파트 %d건 (전체 %d건 중)" % (len(apts), len(items)))
+    else:
+        bad("아파트 추천 데이터", "아파트 물건이 0건")
+    if flagged and all("공유지분" in (it.get("address") or "") for it in flagged):
+        ok("아파트 추천 데이터: 위험 키워드 물건 %d건은 공유지분 주소" % len(flagged))
+    else:
+        bad("아파트 추천 데이터", "위험 키워드 물건 판별이 예상과 다름")
+
+    # 핵심 로직은 실제 core.js 를 quickjs 로 돌려 수집 데이터 전체로 검증한다
+    js = (
+        "var module = { exports: {} };\n" + read("assets/core.js") + "\nvar C = module.exports;\n"
+        + "var APTS = " + json.dumps(apts, ensure_ascii=False) + ";\n"
+        + "var __r = {};\n"
+        + "function t(n, c, e) { __r[n] = c ? 'ok' : ('FAIL ' + (e === undefined ? '' : e)); }\n"
+    )
+    tests = r"""
+function mk(o) {
+  var x = { id: 'syn-1', usage: '아파트', address: '서울시 강남구 역삼동 1 아파트', minRate: 40, failedCount: 3,
+    appraisal: 1000000000, minPrice: 400000000, deposit: 40000000, auctionDate: '2026-12-28', caseNo: '2026-1000-1',
+    creditor: '테스트채권자', region: { sido: '서울', sigungu: '강남구', dong: '역삼동' }, area: { land: 30, building: 84 },
+    rights: { baseRight: '온비드 공고문·등기부등본 확인 필요', summary: '온비드 목록 API는 권리정보 없음', accepted: [], tenants: [], registry: [], points: [] },
+    tags: ['아파트', '온비드'] };
+  for (var k in o) { if (o.hasOwnProperty(k)) x[k] = o[k]; }
+  return x;
+}
+
+/* 1) 위험 키워드 제외 */
+var flagged = APTS.filter(function (it) { return C.aptRiskFlags(it).length > 0; });
+t('아파트: 주의 키워드 물건 __NFLAG__건 검출', flagged.length === __NFLAG__, flagged.length);
+t('아파트: 검출 물건은 공유지분 주소', flagged.length > 0 && flagged.every(function (it) { return it.address.indexOf('공유지분') >= 0; }));
+var rec = C.aptRecommend(APTS, {});
+t('아파트: 통계(전체/제외/대상)', rec.stats.total === __NAPT__ && rec.stats.excludedRisk === __NFLAG__ && rec.stats.eligible === __NELI__, JSON.stringify(rec.stats));
+t('아파트: 추천 목록에서 위험 키워드 제외', rec.list.length === __NELI__ && rec.list.every(function (it) { return C.aptRiskFlags(it).length === 0; }), rec.list.length);
+t('아파트: 제외 목록에 위험 키워드 물건', rec.excluded.length === __NFLAG__ && rec.excluded.every(function (it) { return C.aptRiskFlags(it).length > 0; }));
+t('아파트: 제외 물건은 추천 목록에 없음', rec.excluded.every(function (ex) { return !rec.list.some(function (it) { return it.id === ex.id; }); }));
+t('아파트: 추천 최고점 물건 일치', rec.list[0].id === '__TOPID__', rec.list[0].id);
+t('아파트: 추천 최고점 __TOPSCORE__점', C.aptScore(rec.list[0]) === __TOPSCORE__, C.aptScore(rec.list[0]));
+
+/* 2) 점수 산정 공식 (할인 60 + 저위험 20 + 유찰 20 = 100) */
+var sp = C.aptScoreParts(mk({ minRate: 40, failedCount: 3 }));
+t('점수: 할인율 60% → 40 + 저위험 20 + 유찰 6 = 66', sp.discount === 60 && sp.discountPts === 40 && sp.riskPts === 20 && sp.failedPts === 6 && sp.total === 66, JSON.stringify(sp));
+t('점수: 할인율 90%는 60점 만점 · 80%는 53.3점', C.aptScoreParts(mk({ minRate: 10 })).discountPts === 60 && C.aptScoreParts(mk({ minRate: 20 })).discountPts === 53.3, C.aptScoreParts(mk({ minRate: 20 })).discountPts);
+var over = C.aptScoreParts(mk({ minRate: 120, failedCount: 15 }));
+t('점수: 최저가율 100% 초과는 할인 0점', over.discount === -20 && over.discountPts === 0, JSON.stringify(over));
+t('점수: 유찰 10회 이상은 20점 만점', over.failedPts === 20 && C.aptScoreParts(mk({ failedCount: 9 })).failedPts === 18 && C.aptScoreParts(mk({ failedCount: 0 })).failedPts === 0);
+var risk = C.aptScoreParts(mk({ address: '서울시 강남구 역삼동 1 (공유지분 1/2) 아파트' }));
+t('점수: 주의 키워드 있으면 저위험 0점', risk.riskPts === 0 && risk.flags.indexOf('지분') >= 0 && risk.total === 46, JSON.stringify(risk));
+var rtext = C.aptScoreParts(mk({ rights: { summary: '임차인 대항력 있는 물건', accepted: [], tenants: [], registry: [], points: ['유치권 주의'] } }));
+t('점수: 권리 요약·체크포인트 텍스트 키워드도 검출', rtext.riskPts === 0 && rtext.flags.indexOf('임차인') >= 0 && rtext.flags.indexOf('대항력') >= 0 && rtext.flags.indexOf('유치권') >= 0, JSON.stringify(rtext.flags));
+t('점수: 합계는 0~100 범위', rec.list.every(function (it) { var s = C.aptScore(it); return s >= 0 && s <= 100; }));
+
+/* 3) 필터·정렬 */
+var byScore = rec.list;
+t('아파트: 기본 정렬 = 추천 점수 내림차순', byScore.every(function (it, i) { return i === 0 || C.aptScore(byScore[i - 1]) >= C.aptScore(it); }));
+var disc = C.aptRecommend(APTS, { sort: 'discount' }).list;
+t('아파트: 할인율 높은 순 정렬', disc.length === __NELI__ && disc.every(function (it, i) { return i === 0 || C.aptDiscount(disc[i - 1]) >= C.aptDiscount(it); }));
+t('아파트: 할인율 정렬 첫 물건 = 최대 할인율', C.aptDiscount(disc[0]) === __MAXDISC__, C.aptDiscount(disc[0]));
+var cheap = C.aptRecommend(APTS, { sort: 'minPrice' }).list;
+t('아파트: 최저가 낮은 순 정렬', cheap.length === __NELI__ && cheap.every(function (it, i) { return i === 0 || cheap[i - 1].minPrice <= it.minPrice; }));
+var capOnly = C.aptRecommend(APTS, { capitalOnly: true }).list;
+t('아파트: 수도권만 필터(서울·경기·인천)', capOnly.length === __NCAP__ && capOnly.every(function (it) { return ['서울', '경기', '인천'].indexOf(it.region.sido) >= 0; }), capOnly.length);
+t('아파트: 수도권만 + 점수순 유지', capOnly.every(function (it, i) { return i === 0 || C.aptScore(capOnly[i - 1]) >= C.aptScore(it); }));
+var withRisk = C.aptRecommend(APTS, { includeRisk: true });
+t('아파트: 위험 키워드 포함 옵션은 전체 반환', withRisk.list.length === __NAPT__ && withRisk.excluded.length === 0, withRisk.list.length);
+t('아파트: 0건/빈 목록 안전', C.aptRecommend([], {}).list.length === 0 && C.aptRecommend(null, {}).stats.total === 0);
+
+/* 4) 네이버 시세 입력 → 시세차익·수익률·안전마진 */
+var c = C.aptMarketCalc({ minPrice: 316000000 }, 400000000);
+t('시세차익: 취득세 4.6% = 14,536,000원', c.transferTax === 14536000, c.transferTax);
+t('시세차익: 법무·기타 0.35% = 1,106,000원', c.legalFee === 1106000, c.legalFee);
+t('시세차익: 총투자원가 = 331,642,000원', c.totalCost === 331642000, c.totalCost);
+t('시세차익: 예상 시세차익 = 68,358,000원', c.profit === 68358000 && c.grossProfit === 84000000, c.profit);
+t('시세차익: 수익률 = 20.6%', c.profitRate === 20.6, c.profitRate);
+t('시세차익: 안전마진 = 17.1%', c.safetyMargin === 17.1, c.safetyMargin);
+t('시세차익: 시세 대비 최저가 할인 = 21%', c.discountVsMarket === 21, c.discountVsMarket);
+t('시세차익: 만원 입력 40000 → 4억', C.aptMarketCalc({ minPrice: 316000000 }, 40000 * 10000).marketPrice === 400000000);
+t('시세차익: 시세 0이면 미계산', C.aptMarketCalc({ minPrice: 316000000 }, 0).ok === false && C.aptMarketCalc({ minPrice: 316000000 }, '').ok === false);
+var neg = C.aptMarketCalc({ minPrice: 316000000 }, 300000000);
+t('시세차익: 시세가 최저가보다 낮으면 음수', neg.ok && neg.profit < 0 && neg.profitRate < 0 && neg.safetyMargin < 0, JSON.stringify(neg));
+
+/* 5) 네이버·국토부 링크와 카드 렌더 */
+var sample = byScore[0];
+var nurl = C.naverPriceUrl(sample);
+t('네이버 부동산 시세 링크', nurl.indexOf('https://search.naver.com/search.naver?where=realestate&query=') === 0 && nurl.indexOf('%') > 0, nurl);
+t('국토부 실거래가 링크', C.molitPriceUrl().indexOf('https://rt.molit.go.kr/') === 0);
+var htmlCard = C.renderAptCard(sample, { today: '2026-12-19' });
+t('카드: 권리 미확인 배지', htmlCard.indexOf('권리 미확인') >= 0);
+t('카드: 온비드 원문·등기부 권리 직접 확인 필수 안내', htmlCard.indexOf('온비드 원문·등기부 권리 직접 확인 필수') >= 0);
+t('카드: 네이버 부동산 시세 검색 링크', htmlCard.indexOf('네이버 부동산 시세 검색') >= 0 && htmlCard.indexOf('search.naver.com/search.naver') >= 0);
+t('카드: 인라인 시세 계산기 입력·버튼', htmlCard.indexOf('apt-market-' + sample.id) >= 0 && htmlCard.indexOf('data-apt-calc="' + sample.id + '"') >= 0 && htmlCard.indexOf('네이버 시세 입력') >= 0);
+t('카드: 점수 산정 내역 공개', htmlCard.indexOf('① 할인 점수') >= 0 && htmlCard.indexOf('② 저위험 점수') >= 0 && htmlCard.indexOf('③ 유찰 메리트') >= 0 && htmlCard.indexOf('추천 점수 합계') >= 0);
+t('카드: 물건 상세 링크', htmlCard.indexOf('item.html?id=' + encodeURIComponent(sample.id)) >= 0);
+var xss = C.renderAptCard(mk({ id: 'x"><script>alert(1)</script>', address: '<b>주소</b><script>x</script>' }), { today: '2026-12-19' });
+t('카드: HTML 이스케이프', xss.indexOf('<script>') === -1 && xss.indexOf('&lt;script&gt;') >= 0);
+var calcHtml = C.renderAptCalcResult(sample, 40000 * 10000);
+t('계산 결과 렌더: 시세차익·수익률·안전마진', calcHtml.indexOf('예상 시세차익') >= 0 && calcHtml.indexOf('수익률') >= 0 && calcHtml.indexOf('안전마진') >= 0);
+t('계산 결과 렌더: 빈 입력 안내', C.renderAptCalcResult(sample, 0).indexOf('네이버 부동산에서 시세를 확인한 뒤') >= 0);
+var statsHtml = C.renderAptStats(rec.stats);
+t('통계 렌더', statsHtml.indexOf('__NAPT__') >= 0 && statsHtml.indexOf('추천 대상') >= 0 && statsHtml.indexOf('주의 키워드 제외') >= 0);
+t('목록 렌더', C.renderAptCards(rec.list).indexOf('apt-card') >= 0 && C.renderAptCards([]).indexOf('empty') >= 0);
+t('아파트 판별: 아파트만', C.isApartment(mk({})) === true && C.isApartment(mk({ usage: '오피스텔' })) === false && C.isApartment(null) === false);
+t('단지명 추출: 아파트·단지 포함', C.aptComplexName(mk({ address: '경기도 시흥시 신천동 955 엠에스스타리움아파트2단지 제201동 604호 아파트' })) === '엠에스스타리움아파트2단지' && C.aptComplexName(mk({ address: '경기도 의정부시 호원동 347-5, 604호 아파트' })) === '', C.aptComplexName(mk({ address: '경기도 시흥시 신천동 955 엠에스스타리움아파트2단지 제201동 604호 아파트' })));
+t('네이버 검색어: 지역·동·단지명 포함', C.aptPriceQuery(mk({ address: '경기도 시흥시 신천동 955 엠에스스타리움아파트2단지 제201동 604호 아파트', region: { sido: '경기', sigungu: '시흥시', dong: '신천동' } })) === '경기 시흥시 신천동 엠에스스타리움아파트2단지 아파트 시세', C.aptPriceQuery(mk({ address: '경기도 시흥시 신천동 955 엠에스스타리움아파트2단지 제201동 604호 아파트', region: { sido: '경기', sigungu: '시흥시', dong: '신천동' } })));
+t('네이버 검색어: 전남광주통합특별시 주소 보완', C.aptPriceQuery(mk({ address: '전남광주통합특별시 순천시 해룡면 상삼리 691 청솔아파트 103동 901호', region: { sido: '', sigungu: '전남광주통합특별시', dong: '해룡면' } })).indexOf('광주 전남 순천시 해룡면 청솔아파트') === 0);
+"""
+    filled = (tests.replace("__NAPT__", str(len(apts))).replace("__NFLAG__", str(len(flagged)))
+              .replace("__NELI__", str(len(eligible))).replace("__NCAP__", str(len(capital)))
+              .replace("__TOPID__", str(top.get("id", ""))).replace("__TOPSCORE__", str(top_score))
+              .replace("__MAXDISC__", str(max_disc)))
+    try:
+        out = run_js(js + filled + "\nJSON.stringify(__r)")
+    except Exception as e:  # noqa: BLE001
+        bad("아파트 추천 로직 실행", str(e)[:500])
+        return
+    res = json.loads(out) if isinstance(out, (str, bytes)) else dict(out)
+    for k, v in res.items():
+        if v == "ok":
+            ok("아파트 로직: " + k)
+        else:
+            bad("아파트 로직: " + k, str(v))
+
+    # --- 페이지 UI·안내문 정적 점검 ---
+    apt_html = read("apt.html")
+    must = ['data-page="apt"', 'id="apt-list"', 'id="apt-stats"', 'id="apt-count"',
+            'id="apt-sort"', 'id="apt-capital"', 'id="apt-summary"',
+            "🏢 아파트 추천", "추천 점수 높은 순", "할인율 높은 순", "최저가 낮은 순", "수도권만",
+            "온비드 원문·등기부 권리 직접 확인 필수", "권리 미확인", "등기부 권리정보가 없습니다",
+            "네이버 부동산 시세 검색", "국토부 실거래가", "추천 점수는 이렇게 매깁니다",
+            "① 할인 점수", "② 저위험 점수", "③ 유찰 메리트", "외부 사이트를 무단으로 긁어오지 않습니다"]
+    missing = [m for m in must if m not in apt_html]
+    if missing:
+        bad("아파트 추천 페이지(apt.html)", ", ".join(missing)[:200])
+    else:
+        ok("아파트 추천 페이지(apt.html): 필터·점수 기준·정직 안내·네이버 링크")
+    if "샘플" in apt_html or "이안모란센트럴파크" in apt_html:
+        bad("아파트 추천 페이지: 더미·하드코딩 물건", "가짜/하드코딩 물건 흔적")
+    else:
+        ok("아파트 추천 페이지: 하드코딩·더미 물건 없음(실데이터 렌더)")
+
+    nav_missing = [p for p in PAGES if 'href="apt.html"' not in read(p) or "🏢 아파트 추천" not in read(p)]
+    if nav_missing:
+        bad("아파트 추천 내비게이션", ",".join(nav_missing))
+    else:
+        ok("아파트 추천 내비게이션: 모든 페이지 상단에 '🏢 아파트 추천'")
+    idx = read("index.html")
+    if 'id="home-apt"' in idx and 'href="apt.html"' in idx:
+        ok("홈(index.html): 아파트 저위험·고수익 추천 섹션")
+    else:
+        bad("홈 아파트 추천 섹션", "home-apt 또는 apt.html 링크 누락")
+
+    app_js = read("assets/app.js")
+    core_js = read("assets/core.js")
+    hooks = ["function initApartments", "page === \"apt\"", "C.aptRecommend", "C.renderAptCalcResult",
+             "C.renderAptCards", "apt-sort", "apt-capital", "home-apt", "data-apt-more"]
+    no_hooks = [h for h in hooks if h not in app_js]
+    if no_hooks:
+        bad("아파트 추천 app.js 연결", ", ".join(no_hooks))
+    else:
+        ok("아파트 추천 app.js 연결(페이지 초기화·필터·인라인 계산기·홈 섹션)")
+    if "land.naver.com" in app_js + core_js or "fetch(" in core_js:
+        bad("아파트 시세: 외부 스크래핑 없음", "외부 시세 API 직접 호출 흔적")
+    else:
+        ok("아파트 시세: 스크래핑 없이 네이버 검색 링크 + 인라인 계산기")
+
+    css = read("assets/style.css")
+    m980_block = _media_block(css, "max-width: 980px")
+    css_ok = (".apt-card" in css and ".apt-grid" in css and ".apt-calc" in css
+              and re.search(r'\.apt-grid\s*\{[^}]*grid-template-columns:\s*minmax\(0,\s*1fr\)', m980_block) is not None)
+    if css_ok:
+        ok("아파트 추천 CSS: 카드·그리드·인라인 계산기 + 980px 이하 1열")
+    else:
+        bad("아파트 추천 CSS", ".apt-card/.apt-grid/.apt-calc 또는 980px 1열 규칙 누락")
+
+
 def main():
     print("▶ 로컬 정적 서버 기동")
     httpd = serve()
@@ -1478,6 +1710,8 @@ def main():
         check_mobile_calendar_and_netlify_badge()
         print("▶ 상세 조건 검색·예시 문구 점검")
         check_search_filters()
+        print("▶ 🏢 아파트 저위험·고수익 추천")
+        check_apartment_recommendations()
         print("▶ 페이지 초기화 시뮬레이션")
         check_page_init()
         check_css_coverage()
