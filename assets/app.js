@@ -29,7 +29,7 @@
     return label.indexOf("샘플") >= 0 || label.indexOf("예시") >= 0;
   }
 
-  /** 예시·더미 물건은 어떤 경우에도 화면에 올리지 않는다 */
+  /** 수집 출처가 확인된 물건만 화면에 올린다 */
   function cleanData(d) {
     if (!d || !Array.isArray(d.items)) return null;
     var meta = d.meta || {};
@@ -133,7 +133,7 @@
     });
   }
 
-  /* 데이터 고지: 예시 배너 없이, 수집 기준·빈 상태만 알린다 */
+  /* 데이터 고지: 수집 기준과 빈 상태만 알린다 */
   function dataNotice() {
     var el = $("data-note");
     if (!el) return;
